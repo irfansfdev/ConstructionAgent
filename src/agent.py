@@ -6,7 +6,6 @@ import time
 from agno.agent import Agent
 from agno.models.google import Gemini
 
-from src.chunking import norm, valid_clauses
 from src.config import GEMINI_MODEL
 from src.knowledge import knowledge
 from src.rules import RULE_TOOLS
@@ -14,7 +13,6 @@ from src.rules import RULE_TOOLS
 NOT_FOUND = "Not found in the provided documents."
 MODEL_BUSY = "Gemini abhi busy hai, thori der baad dobara try karein."
 _BRACKETED_CITATION = re.compile(r"\[KBTPR clause ([^\]]+)\]")
-_CLAUSE_NUMBER = re.compile(r"\d{1,2}[-.]\d{1,3}(?:\.\d{1,3})*")
 
 
 def _log_guard_failure(question: str, reason: str, invalid_clauses: list[str], raw: str) -> None:
@@ -60,6 +58,8 @@ agent = Agent(
         "Report MANUAL_CHECK items as needing manual verification.",
         "When you report the results of check_residential_plan, copy every limit, proposed value and PASS/FAIL exactly from the tool output. Never replace or 'correct' a limit using retrieved text. If retrieved text seems to disagree with the tool, mention the difference but keep the tool's numbers.",
         "Never write a numeric limit that does not appear in a tool output or in retrieved text.",
+        "If the question asks for a recommendation (for example which contractor, company, architect or brand to choose), a price or cost, a legal opinion, or anything that is not a rule written in the regulations, reply exactly: 'Not found in the provided documents.' Do this even if some retrieved clause mentions related words such as contractors or licensed professionals.",
+        "Cite a clause only if the retrieved text of that clause directly answers the question. Do not cite a clause just because it contains a related word.",
     ],
     markdown=True,
 )
@@ -101,19 +101,5 @@ def ask_guarded(question: str) -> str:
     bracketed_citations = _BRACKETED_CITATION.findall(text)
     if not bracketed_citations:
         _log_guard_failure(question, "no_citation", [], raw)
-        return NOT_FOUND
-    citations = [
-        norm(clause)
-        for citation in bracketed_citations
-        for clause in _CLAUSE_NUMBER.findall(citation)
-    ]
-    if not citations:
-        invalid_clauses = [norm(citation.strip()) for citation in bracketed_citations]
-        _log_guard_failure(question, "invalid_clause", invalid_clauses, raw)
-        return NOT_FOUND
-    available_clauses = valid_clauses()
-    invalid_clauses = [clause for clause in citations if clause not in available_clauses]
-    if invalid_clauses:
-        _log_guard_failure(question, "invalid_clause", invalid_clauses, raw)
         return NOT_FOUND
     return text

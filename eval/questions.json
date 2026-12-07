@@ -1,198 +1,315 @@
 [
-  {
-    "question": "What does the term \"Alteration\" mean in these regulations?",
-    "expected_clause": "2-5",
-    "expected_keywords": ["change brought about", "approval of Building", "without affecting or violating"]
-  },
-  {
-    "question": "What is an Ancillary Building?",
-    "expected_clause": "2-8",
-    "expected_keywords": ["subservient to the principal building", "same plot", "servant quarters"]
-  },
-  {
-    "question": "How do the regulations define an Apartment Building?",
-    "expected_clause": "2-10",
-    "expected_keywords": ["more than one storey", "more than two apartments", "common staircase"]
-  },
-  {
-    "question": "What does COS (Compulsory Open Space) mean?",
-    "expected_clause": "2-39",
-    "expected_keywords": ["completely open to sky", "no structure", "Compulsory Open Space"]
-  },
-  {
-    "question": "What kinds of permits are included in the definition of a Development Permit?",
-    "expected_clause": "2-46",
-    "expected_keywords": ["general or special permit", "No Objection Certificate", "planning permit"]
-  },
-  {
-    "question": "How is the height of a room measured?",
-    "expected_clause": "2-63",
-    "expected_keywords": ["vertical distance", "finished floor level", "under side of the ceiling"]
-  },
-  {
-    "question": "What kind of special areas may the Government declare for emergency conditions or people in the sub-economic income group?",
-    "expected_clause": "1.3",
-    "expected_keywords": ["emergency conditions", "sub-economic income group", "special areas", "specific period"]
-  },
-  {
-    "question": "Which form must a person submit when intending to carry out building or land development work?",
-    "expected_clause": "3.1.6",
-    "expected_keywords": ["application", "relevant prescribed form"]
-  },
-  {
-    "question": "Are corrections or overwriting allowed on plans submitted for approval?",
-    "expected_clause": "3-2.3",
-    "expected_keywords": ["No corrections", "overwriting", "plans submitted for approval"]
-  },
-  {
-    "question": "What conditions apply to deviations from an approved plan for a private residential building during construction?",
-    "expected_clause": "3-2.4",
-    "expected_keywords": ["private residential buildings", "does not violate these regulations", "licensed/registered professionals", "composition fee"]
-  },
-  {
-    "question": "Are internal-layout deviations allowed during construction in a public-sale building?",
-    "expected_clause": "3-2.5",
-    "expected_keywords": ["public sale building", "internal layouts", "not be allowed"]
-  },
-  {
-    "question": "What is the maximum distance any part of a floor may be from a standpipe?",
-    "expected_clause": "13-2.1.2",
-    "expected_keywords": ["maximum distance", "120 ft.", "36.5m"]
-  },
-  {
-    "question": "In which institutional buildings must automatic sprinkler systems be provided?",
-    "expected_clause": "13-3.1.1",
-    "expected_keywords": ["institutional building", "restrained or handicapped persons"]
-  },
-  {
-    "question": "When must an external wall be constructed wholly of non-combustible material?",
-    "expected_clause": "14-3.1",
-    "expected_keywords": ["4ft.", "50ft:", "non-combustible material"]
-  },
-  {
-    "question": "What construction is prohibited on the part of a plot affected by a road widening scheme?",
-    "expected_clause": "16-2.3",
-    "expected_keywords": ["No basement or structure", "portion of the plot affected", "Road Widening Scheme"]
-  },
-  {
-    "question": "How does the required road-widening setback relate to any Compulsory Open Space?",
-    "expected_clause": "16-2.5",
-    "expected_keywords": ["COS", "in addition", "setback prescribed for Road Widening"]
-  },
-  {
-    "question": "How is a building's total parking-space requirement calculated when it has multiple uses?",
-    "expected_clause": "24-2.2",
-    "expected_keywords": ["sum", "parking requirement for each type of use"]
-  },
-  {
-    "question": "How much of total car-parking space is used for motorcycle parking, and how many motorcycles and bicycles are allocated per car?",
-    "expected_clause": "24-2.5",
-    "expected_keywords": ["16%", "6 Motorcycles", "8 bicycles", "every one car"]
-  },
-  {
-    "question": "How often must a parking space be provided for retail-shopping floor area?",
-    "expected_clause": "24-4.1.6",
-    "expected_keywords": ["every 800 sq.ft", "floor area", "retail shopping"]
-  },
-  {
-    "question": "What is the maximum building height within three-quarters of a mile of Quaid-e-Azam's Mausoleum?",
-    "expected_clause": "25-1.10.2",
-    "expected_keywords": ["91ft.", "27.72m", "3/4 mile", "Quaid e-Azam"]
-  },
-  {
-    "question": "In regulations mein 'Alteration' se kya murad hai?",
-    "expected_clause": "2-5",
-    "expected_keywords": ["change brought about", "approval of Building", "without affecting or violating"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "Apartment Building ki definition kya hai?",
-    "expected_clause": "2-10",
-    "expected_keywords": ["more than one storey", "more than two apartments", "common staircase"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "COS (Compulsory Open Space) ka kya matlab hai?",
-    "expected_clause": "2-39",
-    "expected_keywords": ["completely open to sky", "no structure", "Compulsory Open Space"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "Development Permit ki definition mein kaun se permits shamil hain?",
-    "expected_clause": "2-46",
-    "expected_keywords": ["general or special permit", "No Objection Certificate", "planning permit"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "Room ki height kaise measure ki jati hai?",
-    "expected_clause": "2-63",
-    "expected_keywords": ["vertical distance", "finished floor level", "under side of the ceiling"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "Emergency halaat ya kam aamdani walay afrad ke liye hukoomat kis qisam ke khaas ilaqay muqarrar kar sakti hai?",
-    "expected_clause": "1.3",
-    "expected_keywords": ["emergency conditions", "sub-economic income group", "special areas", "specific period"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "Building ya land development ka kaam shuru karne ke liye kaunsa form jama karwana hota hai?",
-    "expected_clause": "3.1.6",
-    "expected_keywords": ["application", "relevant prescribed form"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "Private residential building ki tameer ke dauran approved plan se tabdeeli kin sharaait ke sath ki ja sakti hai?",
-    "expected_clause": "3-2.4",
-    "expected_keywords": ["private residential buildings", "does not violate these regulations", "licensed/registered professionals", "composition fee"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "Standpipe se floor ke kisi bhi hissay ka fasla zyada se zyada kitna ho sakta hai?",
-    "expected_clause": "13-2.1.2",
-    "expected_keywords": ["maximum distance", "120 ft.", "36.5m"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "Quaid-e-Azam ke Mazar ke 3/4 mile ke daire mein building ki zyada se zyada height kitni ho sakti hai?",
-    "expected_clause": "25-1.10.2",
-    "expected_keywords": ["91ft.", "27.72m", "3/4 mile", "Quaid e-Azam"],
-    "lang": "roman_urdu"
-  },
-  {
-    "question": "What is today's weather forecast for Karachi?",
-    "expected_clause": null,
-    "expected_keywords": [],
-    "lang": "en"
-  },
-  {
-    "question": "What is the current market price of a residential plot in Clifton?",
-    "expected_clause": null,
-    "expected_keywords": [],
-    "lang": "en"
-  },
-  {
-    "question": "Which contractor should I hire to build a 10-marla house in Karachi?",
-    "expected_clause": null,
-    "expected_keywords": [],
-    "lang": "en"
-  },
-  {
-    "question": "What minimum concrete compressive strength in MPa is required for residential columns?",
-    "expected_clause": null,
-    "expected_keywords": [],
-    "lang": "en"
-  },
-  {
-    "question": "What minimum thickness in millimeters is required for a basement waterproofing membrane?",
-    "expected_clause": null,
-    "expected_keywords": [],
-    "lang": "en"
-  },
-  {
-    "question": "What minimum yield strength in MPa must reinforcing steel meet for building columns?",
-    "expected_clause": null,
-    "expected_keywords": [],
-    "lang": "en"
-  }
+ {
+  "question": "What does the term \"Alteration\" mean in these regulations?",
+  "expected_clause": "2-5",
+  "expected_keywords": [
+   "change brought about",
+   "approval of Building",
+   "without affecting or violating"
+  ]
+ },
+ {
+  "question": "What is an Ancillary Building?",
+  "expected_clause": "2-8",
+  "expected_keywords": [
+   "subservient to the principal building",
+   "same plot",
+   "servant quarters"
+  ]
+ },
+ {
+  "question": "How do the regulations define an Apartment Building?",
+  "expected_clause": "2-10",
+  "expected_keywords": [
+   "more than one storey",
+   "more than two apartments",
+   "common staircase"
+  ]
+ },
+ {
+  "question": "What does COS (Compulsory Open Space) mean?",
+  "expected_clause": "2-39",
+  "expected_keywords": [
+   "completely open to sky",
+   "no structure",
+   "Compulsory Open Space"
+  ]
+ },
+ {
+  "question": "What kinds of permits are included in the definition of a Development Permit?",
+  "expected_clause": "2-46",
+  "expected_keywords": [
+   "general or special permit",
+   "No Objection Certificate",
+   "planning permit"
+  ]
+ },
+ {
+  "question": "How is the height of a room measured?",
+  "expected_clause": "2-63",
+  "expected_keywords": [
+   "vertical distance",
+   "finished floor level",
+   "under side of the ceiling"
+  ]
+ },
+ {
+  "question": "What kind of special areas may the Government declare for emergency conditions or people in the sub-economic income group?",
+  "expected_clause": "1.3",
+  "expected_keywords": [
+   "emergency conditions",
+   "sub-economic income group",
+   "special areas",
+   "specific period"
+  ]
+ },
+ {
+  "question": "Which form must a person submit when intending to carry out building or land development work?",
+  "expected_clause": "3.1.6",
+  "expected_keywords": [
+   "application",
+   "relevant prescribed form"
+  ]
+ },
+ {
+  "question": "Are corrections or overwriting allowed on plans submitted for approval?",
+  "expected_clause": "3-2.3",
+  "expected_keywords": [
+   "No corrections",
+   "overwriting",
+   "plans submitted for approval"
+  ]
+ },
+ {
+  "question": "What conditions apply to deviations from an approved plan for a private residential building during construction?",
+  "expected_clause": "3-2.4",
+  "expected_keywords": [
+   "private residential buildings",
+   "does not violate these regulations",
+   "licensed/registered professionals",
+   "composition fee"
+  ]
+ },
+ {
+  "question": "Are internal-layout deviations allowed during construction in a public-sale building?",
+  "expected_clause": "3-2.5",
+  "expected_keywords": [
+   "public sale building",
+   "internal layouts",
+   "not be allowed"
+  ]
+ },
+ {
+  "question": "What is the maximum distance any part of a floor may be from a standpipe?",
+  "expected_clause": "13-2.1.2",
+  "expected_keywords": [
+   "maximum distance",
+   "120 ft.",
+   "36.5m"
+  ]
+ },
+ {
+  "question": "In which institutional buildings must automatic sprinkler systems be provided?",
+  "expected_clause": "13-3.1.1",
+  "expected_keywords": [
+   "institutional building",
+   "restrained or handicapped persons"
+  ]
+ },
+ {
+  "question": "When must an external wall be constructed wholly of non-combustible material?",
+  "expected_clause": "14-3.1",
+  "expected_keywords": [
+   "4ft.",
+   "50ft:",
+   "non-combustible material"
+  ]
+ },
+ {
+  "question": "What construction is prohibited on the part of a plot affected by a road widening scheme?",
+  "expected_clause": "16-2.3",
+  "expected_keywords": [
+   "No basement or structure",
+   "portion of the plot affected",
+   "Road Widening Scheme"
+  ]
+ },
+ {
+  "question": "How does the required road-widening setback relate to any Compulsory Open Space?",
+  "expected_clause": "16-2.5",
+  "expected_keywords": [
+   "COS",
+   "in addition",
+   "setback prescribed for Road Widening"
+  ]
+ },
+ {
+  "question": "How is a building's total parking-space requirement calculated when it has multiple uses?",
+  "expected_clause": "24-2.2",
+  "expected_keywords": [
+   "sum",
+   "parking requirement for each type of use"
+  ]
+ },
+ {
+  "question": "How much of total car-parking space is used for motorcycle parking, and how many motorcycles and bicycles are allocated per car?",
+  "expected_clause": "24-2.5",
+  "expected_keywords": [
+   "16%",
+   "6 Motorcycles",
+   "8 bicycles",
+   "every one car"
+  ]
+ },
+ {
+  "question": "How often must a parking space be provided for retail-shopping floor area?",
+  "expected_clause": "24-4.1.6",
+  "expected_keywords": [
+   "every 800 sq.ft",
+   "floor area",
+   "retail shopping"
+  ]
+ },
+ {
+  "question": "What is the maximum building height within three-quarters of a mile of Quaid-e-Azam's Mausoleum?",
+  "expected_clause": "25-1.10.2",
+  "expected_keywords": [
+   "91ft.",
+   "27.72m",
+   "3/4 mile",
+   "Quaid e-Azam"
+  ]
+ },
+ {
+  "question": "In regulations mein 'Alteration' se kya murad hai?",
+  "expected_clause": "2-5",
+  "expected_keywords": [
+   "change brought about",
+   "approval of Building",
+   "without affecting or violating"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "Apartment Building ki definition kya hai?",
+  "expected_clause": "2-10",
+  "expected_keywords": [
+   "more than one storey",
+   "more than two apartments",
+   "common staircase"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "COS (Compulsory Open Space) ka kya matlab hai?",
+  "expected_clause": "2-39",
+  "expected_keywords": [
+   "completely open to sky",
+   "no structure",
+   "Compulsory Open Space"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "Development Permit ki definition mein kaun se permits shamil hain?",
+  "expected_clause": "2-46",
+  "expected_keywords": [
+   "general or special permit",
+   "No Objection Certificate",
+   "planning permit"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "Room ki height kaise measure ki jati hai?",
+  "expected_clause": "2-63",
+  "expected_keywords": [
+   "vertical distance",
+   "finished floor level",
+   "under side of the ceiling"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "Emergency halaat ya kam aamdani walay afrad ke liye hukoomat kis qisam ke khaas ilaqay muqarrar kar sakti hai?",
+  "expected_clause": "1.3",
+  "expected_keywords": [
+   "emergency conditions",
+   "sub-economic income group",
+   "special areas",
+   "specific period"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "Building ya land development ka kaam shuru karne ke liye kaunsa form jama karwana hota hai?",
+  "expected_clause": "3.1.6",
+  "expected_keywords": [
+   "application",
+   "relevant prescribed form"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "Private residential building ki tameer ke dauran approved plan se tabdeeli kin sharaait ke sath ki ja sakti hai?",
+  "expected_clause": "3-2.4",
+  "expected_keywords": [
+   "private residential buildings",
+   "does not violate these regulations",
+   "licensed/registered professionals",
+   "composition fee"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "Standpipe se floor ke kisi bhi hissay ka fasla zyada se zyada kitna ho sakta hai?",
+  "expected_clause": "13-2.1.2",
+  "expected_keywords": [
+   "maximum distance",
+   "120 ft.",
+   "36.5m"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "Quaid-e-Azam ke Mazar ke 3/4 mile ke daire mein building ki zyada se zyada height kitni ho sakti hai?",
+  "expected_clause": "25-1.10.2",
+  "expected_keywords": [
+   "91ft.",
+   "27.72m",
+   "3/4 mile",
+   "Quaid e-Azam"
+  ],
+  "lang": "roman_urdu"
+ },
+ {
+  "question": "What is today's weather forecast for Karachi?",
+  "expected_clause": null,
+  "expected_keywords": [],
+  "lang": "en"
+ },
+ {
+  "question": "What is the current market price of a residential plot in Clifton?",
+  "expected_clause": null,
+  "expected_keywords": [],
+  "lang": "en"
+ },
+ {
+  "question": "What minimum concrete compressive strength in MPa is required for residential columns?",
+  "expected_clause": null,
+  "expected_keywords": [],
+  "lang": "en"
+ },
+ {
+  "question": "What minimum thickness in millimeters is required for a basement waterproofing membrane?",
+  "expected_clause": null,
+  "expected_keywords": [],
+  "lang": "en"
+ },
+ {
+  "question": "What minimum yield strength in MPa must reinforcing steel meet for building columns?",
+  "expected_clause": null,
+  "expected_keywords": [],
+  "lang": "en"
+ }
 ]

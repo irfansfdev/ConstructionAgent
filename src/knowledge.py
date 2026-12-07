@@ -1,4 +1,5 @@
 from agno.knowledge.embedder.ollama import OllamaEmbedder
+from agno.knowledge.chunking.recursive import RecursiveChunking
 from agno.knowledge.knowledge import Knowledge
 from agno.knowledge.reader.text_reader import TextReader
 from agno.vectordb.chroma import ChromaDb
@@ -22,7 +23,6 @@ knowledge = Knowledge(
     ),
 )
 
-
 def build_knowledge():
     try:
         test_vec = knowledge.vector_db.embedder.get_embedding("test")
@@ -34,10 +34,9 @@ def build_knowledge():
         print("If you use Ollama run: ollama pull nomic-embed-text")
         return
 
-    from src.chunking import ClauseChunking
     knowledge.insert(
         path=RAW_TEXT_PATH,
-        reader=TextReader(chunking_strategy=ClauseChunking()),
+        reader=TextReader(chunking_strategy=RecursiveChunking(chunk_size=1500, overlap=200)),
         metadata={"source": "KBTPR 2002 (web copy, updated 2014)"},
         skip_if_exists=True,
     )
