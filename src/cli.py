@@ -1,4 +1,4 @@
-from src.agent import ask_guarded
+from src.agent import MODEL_BUSY, ask_guarded
 
 def main():
     print("Karachi Construction Regulations Assistant (KBTPR 2002)")
@@ -13,7 +13,10 @@ def main():
         if q.lower() in {"exit", "quit"}:
             break
         answer = ask_guarded(q)
-        print(answer or "Gemini was busy, please try again")
+        if answer == MODEL_BUSY:
+            print(answer)
+        else:
+            print(answer or "Gemini was busy, please try again")
         print()
     print("Goodbye.")
 

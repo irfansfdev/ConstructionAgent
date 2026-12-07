@@ -12,3 +12,4 @@ data/raw/*.pdf
 eval/.rewrite_cache.json
 eval/runs/
 eval/results_*.json
+eval/guard_log.jsonl

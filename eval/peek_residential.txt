@@ -1,0 +1,150 @@
+﻿25-2.1. Building Bulk Standards All -Residential houses/bungalows shall observe the following standards, except where any of these standards are in conflict with Clause 25-9, in which case Clause 25-9 shall prevail.
+
+PLOT SIZE
+(sq yards)
+
+FOOT
+PRINT
+
+FAR
+
+MINIMUM
+COS FRONT
+
+MINIMUM COS
+SIDES
+
+MINIMUM COS
+REAR
+
+Up to 59
+(49.5mÂ²)
+
+85%
+
+1:2
+
+None
+
+None
+
+l5 sq.ft.
+(4.5 sq.m) with min width 3 ft (0.9m)
+
+60-119
+(50.4-100mÂ²)
+
+85%
+
+1:2
+
+3 ft (0.9m)
+
+None
+
+Courtyard 5 ft (1.5m) x 5ft (1.5m)
+
+120 to 199
+(100.8-167mÂ²)
+
+75%
+
+1:2
+
+3 ft (0.9m)
+
+None
+
+3 ft (0.9m)
+
+200-299
+(168.251.3mÂ²)
+
+65%
+
+1:2
+
+5ft (1.5m)
+
+5ft (1.5m) on one side
+
+7 ft (2.13m)
+
+300-399
+(252-335.2mÂ²)
+
+65%
+
+1:1.8
+
+5ft (1.5m)
+
+5ft (1.5m) on one side
+
+7 ft (2.13m)
+
+400-499
+(336-419.3mÂ²)
+
+55%
+
+1:1.5
+
+7.5ft (2.25m)
+
+5ft (1.5m)
+
+7 ft (2.13m)
+
+500-999
+(420-839.5mÂ²)
+
+50%
+
+1:1
+
+10ft (3m)
+
+7 ft (2.1m)
+
+7.5 (2.25m)
+
+1000-1499
+(840.3-1259.6mÂ²)
+
+45%
+
+1:1
+
+15 ft (4.56m)
+
+7 ft (2.1m)
+
+10 ft (3m)
+
+1500
+(1260.5mÂ²) & larger
+
+40%
+
+1:1
+
+15 ft (4.56m)
+
+7 ft (2.1m)
+
+10 ft (3m)
+
+Note. Plots where original allotment conditions or previous rules provide for higher FAR than the one provided in the above chart (25-2.1) the FAR which are on higher side shall be adopted and numbers of floors shall be allowed in accordance with the allowable quantum of FAR.
+
+25-2.2. Other Conditions
+
+25-2.2.1. Subject to the General Conditions as defined in Clause 25-1.
+
+25-2.2.2 Height of all houses/bungalows measured from Plinth level, but excluding parapet, overhead tank, lift machine room if required staircase tower, and barsati shall not exceed 35ft.(10.66m) or three stories whichever is less (except for category H - plots of 4000 sq.yds and above where height of 72 ft or 6 stories whichever is less will prevail).
+
+25-2.2.3. Plots abutting a public street on the rear shall be exempted from the provision of rear COS up to Plot size of 59Sq.yds. (49.57Sq.m). For plots greater than 59Sq.yds.(49.57Sq.m), the rear COS shall be 50%.
+
+25-3. COMMERCIAL
+
+25-3.1. Building Bulk Standards.- All Commercial plots shall observe the following standards, except where any of these standards are in conflict with Clause 25-9 in which case Clause 25-9 shall prevail.

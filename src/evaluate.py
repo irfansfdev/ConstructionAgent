@@ -1,6 +1,6 @@
 import argparse, json, pathlib, re, time
 
-from src.agent import ask_guarded
+from src.agent import MODEL_BUSY, ask_guarded
 
 QUESTIONS = pathlib.Path("eval/questions.json")
 NOT_FOUND = "not found in the provided documents"
@@ -31,6 +31,8 @@ def ask(question, retries=4):
         text = ""
         try:
             text = ask_guarded(question)
+            if text == MODEL_BUSY:
+                text = ""
         except Exception as e:
             print("  exception:", str(e)[:100])
         if text:

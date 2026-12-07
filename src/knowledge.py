@@ -24,7 +24,6 @@ knowledge = Knowledge(
 
 
 def build_knowledge():
-    # pre-flight: make sure the embedder works before inserting 800+ chunks
     try:
         test_vec = knowledge.vector_db.embedder.get_embedding("test")
         if not test_vec:
