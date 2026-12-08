@@ -2,7 +2,7 @@
 import os
 import tempfile
 import time
-from typing import Literal, Optional, Tuple
+from typing import List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 from agno.agent import Agent
@@ -21,6 +21,12 @@ class Reading(BaseModel):
     confidence: Literal["high", "medium", "low"] = Field("low", description="How sure you are that you read the number and its meaning correctly")
 
 
+class Fact(BaseModel):
+    topic: str = Field(..., description="Short topic, for example 'staircase width', 'parking spaces', 'garage', 'window size', 'boundary wall height', 'basement'")
+    statement: str = Field(..., description="What the drawing says, with numbers and units exactly as written")
+    evidence: str = Field("", description="Where on the drawing (and page for PDFs) it is written")
+
+
 class PlanExtraction(BaseModel):
     building_type: Literal["residential_house", "apartment_or_flats", "commercial", "industrial_or_other", "unknown"] = Field(
         "unknown", description="What kind of building the drawing shows")
@@ -35,6 +41,12 @@ class PlanExtraction(BaseModel):
     height: Reading = Field(..., description="Building height from plinth level")
     storeys: Reading = Field(..., description="Number of storeys (floors)")
     notes: str = Field("", description="General remarks, for example scale missing, unreadable parts, ambiguity")
+    other_facts: List[Fact] = Field(
+        default_factory=list,
+        description=("Up to 8 OTHER explicitly written dimensions or features that building regulations usually control, "
+                     "for example staircase width, room sizes, window or ventilation areas, parking spaces, garage, boundary wall height, "
+                     "basement, fire exits. Do NOT repeat plot size, covered areas, setbacks, height or storeys. Only things written on the drawing."),
+    )
 
 
 FIELD_SPECS = [
@@ -56,11 +68,12 @@ INSTRUCTIONS = [
     "For every requested item return the value as written, the unit as written, a short evidence text saying where you saw it (and the page if it is a PDF), and a confidence.",
     "Do not convert units. If the plot size is written in marla or kanal, return the number and the unit exactly as written.",
     "If an item is not written on the drawing, return value null, empty unit, evidence 'not found' and confidence 'low'.",
-    "For setbacks use the labels on the drawing (front, rear, left, right). If left and right are ambiguous, return null for both and explain in evidence.",
+    "For setbacks use ONLY labels written on the drawing: front, rear, left, right. Never decide which side is left or right from a letter code such as B, S, E, W, N, from the compass, or from the position on the page. If the sides are not labelled left or right, return null for left_side_cos and right_side_cos and write what you saw in evidence. Do not guess.",
     "For height, say in evidence whether the written height includes parapet, tank or other items.",
-    "For storeys, count floors only if they are labelled (for example G+2, ground floor plus two floors, or labelled floor plans).",
+    "For storeys: if the drawing has labelled floor plans (ground floor plan, first floor plan, second floor plan ...), count the distinct above-ground floor plans and return that count as the value; list the labels you counted in evidence. Do not count roof plans, elevations or sections. A basement is not counted; mention it in evidence. If floors are not labelled at all, return null.",
     "Set building_type from what the drawing shows (house/bungalow, flats, shops/offices, factory). Use unknown if unclear.",
     "Put general remarks (missing scale, unreadable parts, conflicting numbers) in notes.",
+    "Also list up to 8 other explicitly written facts in other_facts (staircase width, room sizes, window sizes, parking, garage, boundary wall, fire exits, basement). Never invent facts.",
 ]
 
 _agent = None
@@ -86,7 +99,7 @@ def converted_value(reading: Reading, kind: str):
     return round(v, 2), ""
 
 
-def extract_plan(file_bytes: bytes, filename: str = "") -> Tuple[Optional[PlanExtraction], Optional[str]]:
+def extract_plan(file_bytes: bytes, filename: str = "", doc_text: str = "") -> Tuple[Optional[PlanExtraction], Optional[str]]:
     """Returns (extraction, error_message). Accepts png/jpg/jpeg/webp images and PDFs. Retries when Gemini is busy."""
     ext = os.path.splitext(filename)[1].lower() or ".png"
     with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
@@ -98,9 +111,14 @@ def extract_plan(file_bytes: bytes, filename: str = "") -> Tuple[Optional[PlanEx
             media = {"files": [File(filepath=path)]}
         else:
             media = {"images": [Image(filepath=path)]}
+        prompt = "Read the requested numbers from this drawing."
+        if doc_text:
+            prompt += ("\n\nA document parser (OCR) extracted the following text from the same file. It can contain errors and "
+                       "it loses the layout. The drawing itself is the primary source. Use this text only to double-check numbers; "
+                       "if they conflict, trust the drawing and mention the conflict in notes.\n\n" + doc_text[:12000])
         for attempt in range(3):
             try:
-                run = _get_agent().run("Read the requested numbers from this drawing.", **media)
+                run = _get_agent().run(prompt, **media)
                 if run.status == RunStatus.completed and isinstance(run.content, PlanExtraction):
                     return run.content, None
                 last_error = "Gemini returned an unreadable answer (it may be busy). Please try again."

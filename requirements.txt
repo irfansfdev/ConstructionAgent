@@ -6,3 +6,6 @@ agno
 ollama
 pytest
 ftfy
+reportlab
+docling
+easyocr
