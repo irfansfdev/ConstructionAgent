@@ -1,0 +1,23 @@
+KBTPR 2002, Clause 25-2.1. Building Bulk Standards (residential houses/bungalows), clean table copy.
+All residential houses/bungalows shall observe the following standards, except where any of these standards are in conflict with Clause 25-9, in which case Clause 25-9 shall prevail.
+COS means Compulsory Open Space. FAR 1:N means total covered area up to N times the plot area (FAR is the total floor area of a building divided by the area of the plot, clause 2.56).
+
+| Plot size (sq yards) | Foot print | FAR | Minimum COS front | Minimum COS sides | Minimum COS rear |
+|---|---|---|---|---|---|
+| Up to 59 (49.5 m2) | 85% | 1:2 | None | None | 15 sq.ft. (4.5 sq.m) with min width 3 ft (0.9m) (the source text gives two values that do not match each other) |
+| 60-119 (50.4-100 m2) | 85% | 1:2 | 3 ft (0.9m) | None | Courtyard 5 ft (1.5m) x 5 ft (1.5m) |
+| 120 to 199 (100.8-167 m2) | 75% | 1:2 | 3 ft (0.9m) | None | 3 ft (0.9m) |
+| 200-299 (168-251.3 m2) | 65% | 1:2 | 5 ft (1.5m) | 5 ft (1.5m) on one side | 7 ft (2.13m) |
+| 300-399 (252-335.2 m2) | 65% | 1:1.8 | 5 ft (1.5m) | 5 ft (1.5m) on one side | 7 ft (2.13m) |
+| 400-499 (336-419.3 m2) | 55% | 1:1.5 | 7.5 ft (2.25m) | 5 ft (1.5m) | 7 ft (2.13m) |
+| 500-999 (420-839.5 m2) | 50% | 1:1 | 10 ft (3m) | 7 ft (2.1m) | 7.5 (2.25m) (the source text does not write the unit) |
+| 1000-1499 (840.3-1259.6 m2) | 45% | 1:1 | 15 ft (4.56m) | 7 ft (2.1m) | 10 ft (3m) |
+| 1500 (1260.5 m2) and larger | 40% | 1:1 | 15 ft (4.56m) | 7 ft (2.1m) | 10 ft (3m) |
+
+Note. Plots where original allotment conditions or previous rules provide for higher FAR than the one provided in the above chart (25-2.1), the FAR which is on the higher side shall be adopted, and the number of floors shall be allowed in accordance with the allowable quantum of FAR.
+
+KBTPR 2002, Clause 25-2.2.2. Height of all houses/bungalows is measured from plinth level, excluding parapet, overhead tank, lift machine room if required, staircase tower and barsati. It shall not exceed 35 ft (10.66 m) or three stories, whichever is less (except category H plots of 4000 sq yards and above, where 72 ft or 6 stories, whichever is less, will prevail).
+
+KBTPR 2002, Clause 25-2.2.3. Plots abutting a public street on the rear shall be exempted from the provision of rear COS up to plot size of 59 sq yards (49.57 sq m). For plots greater than 59 sq yards (49.57 sq m), the rear COS shall be 50%.
+
+KBTPR 2002, Clause 25-1.10.2. The height of the building shall not be above the podium level of 91 ft (27.72 m) MSL within 3/4 mile (1.2 km) radius of Quaid-e-Azam's Mausoleum.

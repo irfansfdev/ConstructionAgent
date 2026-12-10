@@ -3,11 +3,18 @@ import os
 from dotenv import load_dotenv
 
 load_dotenv()
-os.environ.setdefault("GOOGLE_API_KEY", os.getenv("GEMINI_API_KEY", ""))
 
+# .env must contain: GOOGLE_API_KEY=...  and  GEMINI_MODEL=<name of a Gemini Flash model from Google AI Studio>
 GEMINI_MODEL = os.getenv("GEMINI_MODEL")
-RAW_TEXT_PATH = "data/processed/kbtpr_clean.txt"
-CHROMA_PATH = "tmp/chromadb_recursive"
-CHROMA_COLLECTION = "kbtpr_recursive"
+
+# Local embedding model (Ollama): run `ollama pull nomic-embed-text` once
 EMBED_MODEL = "nomic-embed-text"
 EMBED_DIMS = 768
+
+# Vector database (ChromaDB), stored on disk
+CHROMA_PATH = "tmp/chromadb_kbtpr"
+CHROMA_COLLECTION = "kbtpr"
+
+# The regulation documents that go into the knowledge base
+REGULATIONS_FILE = "data/processed/kbtpr_clean.txt"
+TABLES_FILE = "data/processed/kbtpr_tables.txt"

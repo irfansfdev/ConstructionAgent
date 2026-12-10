@@ -1,187 +1,232 @@
-import pandas as pd
+import os
+import tempfile
+import uuid
+
+import markdown
 import streamlit as st
+from agno.media import File, Image
+from agno.agent import RunEvent
 
-from src.agent import ask_guarded, NOT_FOUND, MODEL_BUSY
-from src.docparse import parse_document
-from src.extract import FIELD_SPECS, extract_plan
-from src.ocrcheck import apply_ocr_check
-from src.regulation_check import check_facts
-from src.report import build_pdf
-from src.review import low_confidence_labels, overall_status, run_check, values_from_extraction
+from src.agent import agent
 
-st.set_page_config(page_title="Karachi Construction Regulations Assistant", layout="wide")
+st.set_page_config(
+    page_title="Karachi Construction Regulations Assistant", layout="wide"
+)
 st.title("Karachi Construction Regulations Assistant (KBTPR 2002)")
-st.caption("Upload a drawing or PDF and get a pre-check against the Karachi Building & Town Planning Regulations 2002.")
+st.caption(
+    "Chat about the Karachi building regulations, or attach a drawing / PDF and it will be reviewed."
+)
+
+if "messages" not in st.session_state:
+    st.session_state["messages"] = []
+if "session_id" not in st.session_state:
+    st.session_state["session_id"] = str(uuid.uuid4())
 
 with st.sidebar:
     st.header("About")
     st.write("Source: KBTPR 2002 (web copy, last updated 2014).")
-    st.warning("This is a pre-check and decision-support tool. It does not replace a licensed engineer, "
-               "architect, or the approval of the relevant authority. The source text does not include "
-               "recent amendments and some tables are incomplete. The code-verified numeric checks "
-               "cover residential houses/bungalows only.")
+    st.warning(
+        "This is a pre-check, not a replacement for a licensed engineer or the authority's approval. "
+        "The regulation text does not include recent amendments and some parts are incomplete. "
+        "AI answers can be wrong: verify important numbers."
+    )
+    if st.button("New chat"):
+        st.session_state["messages"] = []
+        st.session_state["session_id"] = str(uuid.uuid4())
+        st.rerun()
 
 
-def show_code_checks(result):
-    if result is None:
-        return
-    if result.get("status") == "incomplete":
-        st.warning("These numbers were not found on the drawing: " + ", ".join(result["missing"])
-                   + ". Enter them in the correction box above.")
-        return
-    if result.get("status") == "data_not_loaded":
-        st.warning(result["message"])
-        return
-    st.caption(f"Plot area: {result['plot_area_sqft']:.0f} sq ft (1 sq yard = 9 sq ft)")
-    df = pd.DataFrame([
-        {"Check": c["check"], "Limit": str(c["limit"]), "Proposed": str(c["proposed"]),
-         "Result": c["result"].replace("_", " "), "Clause": c["clause"]}
-        for c in result["checks"]
-    ])
-    st.dataframe(df, use_container_width=True, hide_index=True)
-    with st.expander("Caveats"):
-        for cv in result["caveats"]:
-            st.write("- " + cv)
+def to_html(report_text):
+    """Turns the Markdown answer into a simple HTML page (tables included). Open it and use Print -> Save as PDF."""
+    body = markdown.markdown(report_text, extensions=["tables"])
+    css = (
+        "body{font-family:Arial,sans-serif;max-width:900px;margin:30px auto;padding:0 16px;}"
+        "table{border-collapse:collapse;width:100%;margin:12px 0;}"
+        "th,td{border:1px solid #999;padding:6px 8px;text-align:left;vertical-align:top;}"
+        "th{background:#eee;}h2{margin-top:28px;}"
+    )
+    note = "Pre-check only. Not a replacement for a licensed engineer or the authority's approval."
+    return (
+        f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Compliance report</title>"
+        f"<style>{css}</style></head><body><h1>Compliance report (KBTPR 2002)</h1>{body}"
+        f"<p><small>{note}</small></p></body></html>"
+    )
 
 
-tab_draw, tab_ask = st.tabs(["Review a drawing or PDF", "Ask the regulations"])
+def looks_like_error(text):
+    return text.lstrip().startswith("{") and '"error"' in text
 
-with tab_draw:
-    st.write("Upload a drawing, site plan or PDF. The AI only READS what is written on it. "
-             "Numeric checks are done by code from the regulation tables; other facts are compared "
-             "with the regulations by an AI-assisted step that must quote the regulation text.")
-    upload = st.file_uploader("Drawing (image or PDF)", type=["png", "jpg", "jpeg", "webp", "pdf"])
-    use_docling = st.checkbox("Also parse the file with Docling (layout + OCR). Slower, but gives an extra check of the numbers.",
-                              value=True)
+
+def explain_error(details):
+    """One short, friendly sentence for the user. The technical details go only to the terminal."""
+    print("Gemini error:", details[:1500])
+    d = details.upper()
+    if "RESOURCE_EXHAUSTED" in d or "429" in d:
+        return "The AI service has reached its usage limit for now. Please try again later."
+    if "UNAVAILABLE" in d or "503" in d:
+        return "The AI service is busy right now. Please try again in a minute."
+    return "Something went wrong while answering. Please try again."
+
+
+def render_downloads(index, msg):
+    if msg["role"] == "assistant" and "Overall result" in msg["content"]:
+        c1, c2 = st.columns(2)
+        c1.download_button(
+            "Download report (HTML, then Print -> Save as PDF)",
+            to_html(msg["content"]),
+            file_name="report.html",
+            mime="text/html",
+            key=f"html_{index}",
+        )
+        c2.download_button(
+            "Download report (Markdown)",
+            msg["content"],
+            file_name="report.md",
+            key=f"md_{index}",
+        )
+
+
+def render_body(index, msg):
+    for img in msg.get("images", []):
+        st.image(img)
+    if msg.get("file_name") and not msg.get("images"):
+        st.caption("Attached: " + msg["file_name"])
+    st.markdown(msg["content"])
+    render_downloads(index, msg)
+
+
+TOOL_TEXT = {
+    "search_knowledge_base": "Searching the regulations...",
+    "convert_to_markdown": "Reading the file...",
+}
+
+
+def prepare(text, upload):
+    """Builds the message for the agent. An attached file is saved to a temporary path."""
+    message, media, path = (
+        text or "The user attached a file and wrote no message.",
+        {},
+        None,
+    )
     if upload is not None:
-        if upload.name.lower().endswith(".pdf"):
-            st.caption(f"PDF uploaded: {upload.name}")
+        suffix = os.path.splitext(upload.name)[1].lower()
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp.write(upload.getvalue())
+            path = tmp.name
+        media = (
+            {"files": [File(filepath=path)]}
+            if suffix == ".pdf"
+            else {"images": [Image(filepath=path)]}
+        )
+        message += f"\n\nThe uploaded file is at this path: {path}\nThe original file is also attached so you can look at it."
+        if suffix == ".pdf":
+            message += "\nUse the Docling tool to convert this file to Markdown first, and read the result."
+    return message, media, path
+
+
+def stream_answer(message, media, path, status, info):
+    """Generator for st.write_stream: yields the answer piece by piece. Tool names and errors go into `info`."""
+    started = False
+    try:
+        events = agent.run(
+            message,
+            session_id=st.session_state["session_id"],
+            stream=True,
+            stream_events=True,
+            **media,
+        )
+        for ev in events:
+            if ev.event == RunEvent.run_content:
+                if isinstance(ev.content, str) and ev.content:
+                    if not started and looks_like_error(ev.content):
+                        info["error"] = ev.content
+                        continue
+                    if not started:
+                        status.empty()
+                        started = True
+                    yield ev.content
+            elif ev.event == RunEvent.tool_call_started:
+                name = ev.tool.tool_name
+                info["tools"].append(name)
+                status.caption(TOOL_TEXT.get(name, "Working..."))
+            elif ev.event == getattr(RunEvent, "run_error", None):
+                info["error"] = str(ev.content)
+    except Exception as e:
+        info["error"] = str(e)
+    finally:
+        print("Tools used:", info["tools"])  # only in the terminal
+        if path and os.path.exists(path):
+            os.remove(path)
+    """Returns (answer, tools_used, error). error is None when everything went well."""
+    media, path = {}, None
+    try:
+        message = text or "The user attached a file and wrote no message."
+        if upload is not None:
+            suffix = os.path.splitext(upload.name)[1].lower()
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                tmp.write(upload.getvalue())
+                path = tmp.name
+            media = (
+                {"files": [File(filepath=path)]}
+                if suffix == ".pdf"
+                else {"images": [Image(filepath=path)]}
+            )
+            message += f"\n\nThe uploaded file is at this path: {path}\nThe original file is also attached so you can look at it."
+            message += "\nUse the Docling tool to convert this file to Markdown first, and read the result."
+        response = agent.run(
+            message, session_id=st.session_state["session_id"], **media
+        )
+        tools_used = [
+            t.tool_name for t in (response.tools or []) if getattr(t, "tool_name", None)
+        ]
+        print("Tools used:", tools_used)  # only in the terminal
+        content = response.content or ""
+        if looks_like_error(content):
+            return "", tools_used, content
+        return content, tools_used, None
+    except Exception as e:
+        return "", [], str(e)
+    finally:
+        if path and os.path.exists(path):
+            os.remove(path)
+
+
+for i, m in enumerate(st.session_state["messages"]):
+    with st.chat_message(m["role"]):
+        render_body(i, m)
+
+prompt = st.chat_input(
+    "Ask a question, or attach a drawing / PDF",
+    accept_file=True,
+    file_type=["png", "jpg", "jpeg", "webp", "pdf"],
+)
+if prompt:
+    text = (prompt.text or "").strip()
+    upload = prompt.files[0] if prompt.files else None
+    user_msg = {
+        "role": "user",
+        "content": text or "(attached a file)",
+        "images": [],
+        "file_name": upload.name if upload else None,
+    }
+    if upload is not None and not upload.name.lower().endswith(".pdf"):
+        user_msg["images"] = [upload.getvalue()]
+    st.session_state["messages"].append(user_msg)
+    with st.chat_message("user"):
+        render_body(len(st.session_state["messages"]) - 1, user_msg)
+
+        with st.chat_message("assistant"):
+            status = st.empty()
+        status.caption("Thinking...")
+        info = {"tools": [], "error": None}
+        message, media, path = prepare(text, upload)
+        answer = st.write_stream(stream_answer(message, media, path, status, info))
+        status.empty()
+        if info["error"] or looks_like_error(answer or ""):
+            st.error(explain_error(info["error"] or answer))
+        elif not (answer or "").strip():
+            st.error("No answer came back. Please try again.")
         else:
-            st.image(upload, caption=upload.name, use_container_width=True)
-        if st.button("Review this drawing", type="primary"):
-            file_bytes = upload.getvalue()
-            doc_text, parsed_info = "", None
-            if use_docling:
-                with st.spinner("Parsing the file with Docling (OCR). The first run downloads models and can take a few minutes..."):
-                    parsed, perr = parse_document(file_bytes, upload.name)
-                if perr:
-                    st.warning(perr + " Continuing with the AI reading only.")
-                else:
-                    doc_text = parsed.markdown
-                    parsed_info = f"{parsed.page_count} page(s), {parsed.table_count} table(s), OCR engine: {parsed.ocr_engine}"
-            with st.spinner("Reading the drawing..."):
-                extraction, err = extract_plan(file_bytes, upload.name, doc_text=doc_text)
-            if err:
-                st.error(err)
-            else:
-                extraction, support = apply_ocr_check(extraction, doc_text) if doc_text else (extraction, {})
-                st.session_state["extraction"] = extraction
-                st.session_state["support"] = support
-                st.session_state["doc_text"] = doc_text
-                st.session_state["parsed_info"] = parsed_info
-                st.session_state["extraction_name"] = upload.name
-                st.session_state["eid"] = st.session_state.get("eid", 0) + 1
-
-    extraction = st.session_state.get("extraction")
-    if upload is not None and extraction is not None and st.session_state.get("extraction_name") == upload.name:
-        eid = st.session_state["eid"]
-        support = st.session_state.get("support", {})
-        base_vals, notes = values_from_extraction(extraction)
-
-        read_rows = []
-        for key, label, kind in FIELD_SPECS:
-            r = getattr(extraction, key)
-            conf = r.confidence + (f" | OCR: {support[key]}" if support.get(key) else "")
-            read_rows.append({"Item": label,
-                              "Read": (f"{r.value} {r.unit}".strip() if r.value is not None else "-"),
-                              "Converted": (str(base_vals[key]) if base_vals[key] is not None else notes[key]),
-                              "Evidence": r.evidence, "Confidence": conf})
-
-        with st.expander("A number is wrong or missing? Correct it and re-check"):
-            current = {**base_vals, **st.session_state.get(f"over_{eid}", {})}
-            with st.form(f"fix_form_{eid}"):
-                cols = st.columns(3)
-                new = {}
-                for i, (key, label, kind) in enumerate(FIELD_SPECS):
-                    if kind == "int":
-                        new[key] = cols[i % 3].number_input(label, min_value=1, value=current[key], step=1, key=f"f_{key}_{eid}")
-                    else:
-                        new[key] = cols[i % 3].number_input(label, min_value=0.0, value=current[key], step=0.5, key=f"f_{key}_{eid}")
-                if st.form_submit_button("Re-check with these numbers"):
-                    st.session_state[f"over_{eid}"] = new
-        vals = {**base_vals, **st.session_state.get(f"over_{eid}", {})}
-        user_confirmed = f"over_{eid}" in st.session_state
-        low = [] if user_confirmed else low_confidence_labels(extraction)
-
-        is_house = st.checkbox("This is a residential house/bungalow",
-                               value=(extraction.building_type == "residential_house"), key=f"house_{eid}")
-        code_result = run_check(vals, provisional=low) if is_house else None
-        findings = st.session_state.get(f"findings_{eid}")
-
-        label, level = overall_status(code_result, findings, is_house)
-        st.subheader("Overall result")
-        {"fail": st.error, "ok": st.success, "provisional": st.warning,
-         "incomplete": st.warning, "unsupported": st.warning}[level](label)
-        if not is_house:
-            st.caption(f"The drawing looks like: {extraction.building_type.replace('_', ' ')} "
-                       f"({extraction.building_type_evidence}). Tick the box above if this is a house.")
-
-        st.subheader("1. What was read from the drawing")
-        st.dataframe(pd.DataFrame(read_rows), use_container_width=True, hide_index=True)
-        if extraction.notes:
-            st.caption("Notes from the reader: " + extraction.notes)
-        if st.session_state.get("parsed_info"):
-            st.caption("Docling: " + st.session_state["parsed_info"] +
-                       ". 'OCR: found' means the number also appears in the OCR text; small numbers cannot be cross-checked.")
-        st.info("Reading drawings can go wrong. Compare the table with your drawing.")
-        if st.session_state.get("doc_text"):
-            with st.expander("Text found by Docling (OCR)"):
-                st.code(st.session_state["doc_text"][:6000], language="markdown")
-
-        st.subheader("2. Code-verified checks")
-        show_code_checks(code_result)
-
-        st.subheader("3. AI-assisted checks against the regulations")
-        if extraction.other_facts:
-            st.write("Other facts found on the drawing:")
-            for f in extraction.other_facts:
-                st.write(f"- **{f.topic}**: {f.statement}")
-            if st.button("Compare these with the regulations", key=f"cmp_{eid}"):
-                with st.spinner("Comparing with the regulations (this can take a minute)..."):
-                    found, err = check_facts(extraction.other_facts)
-                if err:
-                    st.error(err)
-                else:
-                    st.session_state[f"findings_{eid}"] = found
-                    st.rerun()
-        else:
-            st.caption("No other written facts were found on the drawing.")
-        if findings:
-            st.dataframe(pd.DataFrame([
-                {"Topic": f.topic, "Status": f.status.replace("_", " "), "Requirement": f.requirement,
-                 "Clause": f.clause, "Quote": f.quote, "Comparison": f.explanation} for f in findings]),
-                use_container_width=True, hide_index=True)
-            st.caption("AI-assisted: each quote was checked to exist in the source text, but verify the comparison yourself.")
-
-        st.subheader("4. Report")
-        pdf = build_pdf(upload.name, read_rows, code_result, findings, extraction.notes, label)
-        st.download_button("Download PDF report", pdf, file_name="drawing_review_report.pdf", mime="application/pdf")
-
-with tab_ask:
-    question = st.text_area("Your question", height=100, placeholder="e.g. Mazar-e-Quaid ke qareeb height limit kya hai?")
-    if st.button("Ask", type="primary"):
-        if not question.strip():
-            st.warning("Please type a question.")
-        else:
-            answer = None
-            with st.spinner("Searching the regulations..."):
-                try:
-                    answer = ask_guarded(question.strip())
-                except Exception as e:
-                    st.error(f"Something went wrong: {str(e)[:200]}")
-            if answer == MODEL_BUSY:
-                st.info(answer)
-            elif answer == NOT_FOUND:
-                st.warning(answer)
-            elif answer:
-                st.markdown(answer)
+            reply = {"role": "assistant", "content": answer}
+            st.session_state["messages"].append(reply)
+            render_downloads(len(st.session_state["messages"]) - 1, reply)

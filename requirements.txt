@@ -1,11 +1,9 @@
+agno
+docling
+ollama
 chromadb
 google-genai
 python-dotenv
 streamlit
-agno
-ollama
-pytest
-ftfy
-reportlab
-docling
-easyocr
+markdown
+sqlalchemy

@@ -1,5 +1,6 @@
-from agno.knowledge.embedder.ollama import OllamaEmbedder
+"""The knowledge base: regulation text -> chunks -> embeddings -> ChromaDB. All parts are Agno building blocks."""
 from agno.knowledge.chunking.recursive import RecursiveChunking
+from agno.knowledge.embedder.ollama import OllamaEmbedder
 from agno.knowledge.knowledge import Knowledge
 from agno.knowledge.reader.text_reader import TextReader
 from agno.vectordb.chroma import ChromaDb
@@ -10,7 +11,8 @@ from src.config import (
     CHROMA_PATH,
     EMBED_DIMS,
     EMBED_MODEL,
-    RAW_TEXT_PATH,
+    REGULATIONS_FILE,
+    TABLES_FILE,
 )
 
 knowledge = Knowledge(
@@ -18,30 +20,26 @@ knowledge = Knowledge(
         collection=CHROMA_COLLECTION,
         path=CHROMA_PATH,
         persistent_client=True,
-        search_type=SearchType.hybrid,
+        search_type=SearchType.hybrid,  # vector search + keyword search
         embedder=OllamaEmbedder(id=EMBED_MODEL, dimensions=EMBED_DIMS),
     ),
 )
 
-def build_knowledge():
-    try:
-        test_vec = knowledge.vector_db.embedder.get_embedding("test")
-        if not test_vec:
-            raise RuntimeError("empty embedding")
-        print("Embedder OK, dimensions:", len(test_vec))
-    except Exception as e:
-        print("EMBEDDER NOT WORKING, stopping:", str(e)[:200])
-        print("If you use Ollama run: ollama pull nomic-embed-text")
-        return
 
+def build_knowledge():
+    # 1) the full regulation text, split by Agno's recursive chunking
     knowledge.insert(
-        path=RAW_TEXT_PATH,
+        path=REGULATIONS_FILE,
         reader=TextReader(chunking_strategy=RecursiveChunking(chunk_size=1500, overlap=200)),
-        metadata={"source": "KBTPR 2002 (web copy, updated 2014)"},
         skip_if_exists=True,
     )
-    print("Done")
-    print("Documents in collection:", knowledge.vector_db.get_count())
+    # 2) a clean copy of the bulk standards table (bigger chunk so the whole table stays together)
+    knowledge.insert(
+        path=TABLES_FILE,
+        reader=TextReader(chunking_strategy=RecursiveChunking(chunk_size=3000, overlap=0)),
+        skip_if_exists=True,
+    )
+    print("Knowledge base ready")
 
 
 if __name__ == "__main__":
