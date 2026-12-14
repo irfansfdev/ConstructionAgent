@@ -4,6 +4,6 @@ ollama
 chromadb
 google-genai
 python-dotenv
-streamlit
+streamlit[auth]
 markdown
 sqlalchemy

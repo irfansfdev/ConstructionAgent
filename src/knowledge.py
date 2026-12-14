@@ -1,4 +1,4 @@
-"""The knowledge base: regulation text -> chunks -> embeddings -> ChromaDB. All parts are Agno building blocks."""
+"""The knowledge base: regulation text -> chunks -> embeddings -> ChromaDB."""
 from agno.knowledge.chunking.recursive import RecursiveChunking
 from agno.knowledge.embedder.ollama import OllamaEmbedder
 from agno.knowledge.knowledge import Knowledge
@@ -20,20 +20,18 @@ knowledge = Knowledge(
         collection=CHROMA_COLLECTION,
         path=CHROMA_PATH,
         persistent_client=True,
-        search_type=SearchType.hybrid,  # vector search + keyword search
+        search_type=SearchType.hybrid,
         embedder=OllamaEmbedder(id=EMBED_MODEL, dimensions=EMBED_DIMS),
     ),
 )
 
 
 def build_knowledge():
-    # 1) the full regulation text, split by Agno's recursive chunking
     knowledge.insert(
         path=REGULATIONS_FILE,
         reader=TextReader(chunking_strategy=RecursiveChunking(chunk_size=1500, overlap=200)),
         skip_if_exists=True,
     )
-    # 2) a clean copy of the bulk standards table (bigger chunk so the whole table stays together)
     knowledge.insert(
         path=TABLES_FILE,
         reader=TextReader(chunking_strategy=RecursiveChunking(chunk_size=3000, overlap=0)),
