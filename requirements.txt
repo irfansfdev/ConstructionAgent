@@ -7,3 +7,4 @@ python-dotenv
 streamlit[auth]
 markdown
 sqlalchemy
+reportlab>=4.2

@@ -1,10 +1,10 @@
+# Is file ko apne project mein .streamlit/config.toml ke naam se rakhein
+# (secrets.toml wale folder mein). Ye Streamlit ka asli theme "light" par pakka karta hai,
+# taake agar user ke computer ka theme dark ho to bhi app ke widgets mix na hon.
+# Dark mode ka toggle ab bhi app.py ki CSS se kaam karta hai.
 [theme]
 base = "light"
-primaryColor = "#0F6CBD"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F1F5F9"
-textColor = "#1E293B"
-font = "sans serif"
-
-[client]
-toolbarMode = "viewer"
+primaryColor = "#245D49"
+backgroundColor = "#FCFBF7"
+secondaryBackgroundColor = "#F0F1EB"
+textColor = "#222D27"

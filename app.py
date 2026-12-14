@@ -4,26 +4,30 @@ Karachi Construction Regulations Assistant (KBTPR 2002)
 Is file ka kaam sirf screen (UI) banana hai. Asli AI kaam `src/agent.py` ka agent karta hai.
 
 File ke hisse (upar se neeche):
-  1. Settings        - naam, constants, theme (light/dark) CSS
+  1. Settings        - constants aur theme (light/dark) CSS
   2. User            - guest / Google sign-in
-  3. Helper functions - chat save/load, report download, error messages
+  3. Helper functions - chat save/load, report parsing, download, error messages
   4. Agent se baat   - message tayyar karna aur jawab stream karna
-  5. Sidebar         - sign in/out, new chat, purani chats, dark mode
-  6. Main chat       - messages dikhana aur naya sawal handle karna
+  5. Sidebar         - brand, sign in/out, new chat, purani chats, dark mode
+  6. Main chat       - welcome screen, messages, naya sawal handle karna
 """
 
 import datetime
 import os
+import re
 import tempfile
 import uuid
+from html import escape
 
 import markdown
 import streamlit as st
 from agno.agent import RunEvent
 from agno.db.base import SessionType
+from agno.db.in_memory import InMemoryDb
 from agno.media import File, Image
 
-from src.agent import agent
+from src.agent import agent as signed_in_agent
+from src.agent import create_agent
 
 # =====================================================================
 # 1. SETTINGS
@@ -34,103 +38,329 @@ st.set_page_config(
     layout="wide",
 )
 
+# Agent tool ke naam -> user ko dikhne wala status text
 TOOL_TEXT = {
-    "search_knowledge_base": "Searching the regulations...",
-    "convert_to_markdown": "Reading the file...",
+    "search_knowledge_base": "Checking the regulations…",
+    "convert_to_markdown": "Reading the drawing…",
 }
 
-# User ke message ke baad agent ko technical lines bheji jati hain.
+# User ke message ke baad agent ko technical lines bheji jati hain. Purani chat dikhate waqt kaat dete hain.
 MARKERS = [
     "\n\nThe uploaded file is at this path:",
     "\n\nThe image is attached so you can look at it.",
 ]
 
-EXAMPLES = [
-    "200 sq yd residential plot par front, side aur rear open space kitna chahiye?",
-    "Mere 120 gaz plot par maximum kitni manzil bana sakte hain?",
-    "What is the height limit near the Quaid-e-Azam Mausoleum?",
-]
+FILE_TYPES = ("pdf", "png", "jpg", "jpeg", "webp")
+EXAMPLES = (
+    (
+        "Setbacks",
+        "200 sq yd residential plot par front, side aur rear open space kitna chahiye?",
+    ),
+    ("Floor limits", "Mere 120 gaz plot par maximum kitni manzil bana sakte hain?"),
+    (
+        "Height restrictions",
+        "What is the height limit near the Quaid-e-Azam Mausoleum?",
+    ),
+)
+
+# Report parsing
+REPORT_HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$", re.M)
+REPORT_RESULT = re.compile(
+    r"(NOT COMPLIANT|COMPLIANT|INCOMPLETE)(?:\s*[-–—:]\s*(.+))?", re.I
+)
+RESULT_STYLES = {
+    "COMPLIANT": ("Compliant", "pass"),
+    "NOT COMPLIANT": ("Not compliant", "fail"),
+    "INCOMPLETE": ("Incomplete", "incomplete"),
+}
+CHECK_ICONS = {"PASS": "✅ PASS", "FAIL": "❌ FAIL", "CANNOT CHECK": "⚠️ CANNOT CHECK"}
+
+# Rang: (light, dark)
+COLORS = {
+    "page": ("#FCFBF7", "#111C18"),
+    "sidebar": ("#F0F1EB", "#17231E"),
+    "surface": ("#FFFFFF", "#1B2A23"),
+    "ink": ("#222D27", "#EDF4EE"),
+    "muted": ("#55675D", "#B8CABF"),
+    "line": ("#D7DFD7", "#40564A"),
+    "accent": ("#245D49", "#ADE5C8"),
+    "tint": ("#E3EEE6", "#203C33"),
+}
 
 
 def theme_css(dark):
-    """Layout ki CSS + light/dark rang. Dark mode toggle."""
-    if dark:
-        c = dict(
-            bg="#0E1117",
-            side="#161A23",
-            text="#E6E6E6",
-            card="#171B24",
-            box="#1F2430",
-            border="#3A4152",
-        )
-    else:
-        c = dict(
-            bg="#FFFFFF",
-            side="#F4F6FA",
-            text="#1F2937",
-            card="#F4F6FA",
-            box="#FFFFFF",
-            border="#D0D5DD",
-        )
-    return """
-    <style>
-    /* layout */
-    .block-container {padding-top: 3rem; max-width: 1050px;}
-    [data-testid="stSidebar"] .stButton button {width: 100%%; text-align: left; justify-content: flex-start;}
-    [data-testid="stChatMessage"] {border-radius: 10px;}
+    """Poori app ki CSS. Light/dark rang sirf upar ke tokens se badalte hain."""
+    tokens = "".join(
+        f"--ui-{name}:{pair[1 if dark else 0]};" for name, pair in COLORS.items()
+    )
+    return "<style>.stApp {" + tokens + "}" + """
+    /* CSS wale element ki khali jagah chhupao */
+    [data-testid="stElementContainer"]:has(style) {display: none;}
 
-    /* rang */
-    [data-testid="stApp"], [data-testid="stHeader"], [data-testid="stBottom"] > div {background: %(bg)s !important;}
-    [data-testid="stSidebar"], [data-testid="stSidebar"] > div {background: %(side)s !important;}
-    .stApp, .stApp p, .stApp li, .stApp label, .stApp span, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
-    .stApp [data-testid="stMarkdownContainer"], .stApp [data-testid="stCaptionContainer"] {color: %(text)s !important;}
-    .stButton button, .stDownloadButton button {background: %(box)s !important; color: %(text)s !important; border: 1px solid %(border)s !important;}
-    .stButton button:hover, .stDownloadButton button:hover {border-color: #FF4B4B !important;}
-    [data-testid="stChatMessage"] {background: %(card)s !important;}
-    [data-testid="stChatInput"] > div {background: %(box)s !important; border-color: %(border)s !important;}
-    [data-testid="stChatInput"] textarea {color: %(text)s !important;}
-    [data-testid="stExpander"] details {background: %(box)s !important; border-color: %(border)s !important;}
-    table, th, td {color: %(text)s !important; border-color: %(border)s !important;}
-    th {background: %(box)s !important;}
-    </style>
-    """ % c
+    /* ---------- page, sidebar, text ---------- */
+    .stApp {background: var(--ui-page); color: var(--ui-ink);}
+    [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stBottom"] > div {
+        background: var(--ui-page);
+    }
+    [data-testid="stSidebar"], [data-testid="stSidebarContent"] {background: var(--ui-sidebar);}
+    [data-testid="stSidebar"] {border-right: 1px solid var(--ui-line);}
+    [data-testid="stSidebarUserContent"] {padding-top: .65rem;}
+    .block-container {max-width: 920px; padding-top: 3.5rem; padding-bottom: 2rem;}
+    .stApp :is(h1, h2, h3, h4, label, p, li, summary),
+    .stApp [data-testid="stMarkdownContainer"] {color: var(--ui-ink);}
+    .stApp [data-testid="stCaptionContainer"] p {color: var(--ui-muted);}
+    .stApp [data-testid="stMarkdownContainer"] a {color: var(--ui-accent);}
+
+    /* ---------- buttons ---------- */
+    .stApp button[data-testid*="stBaseButton"] {border-radius: .65rem; font-weight: 550;}
+    .stApp button[data-testid*="stBaseButton-secondary"],
+    .stApp button[data-testid*="stBaseButton-tertiary"] {color: var(--ui-ink); border-color: var(--ui-line);}
+    .stApp button[data-testid*="stBaseButton-secondary"] {background: var(--ui-surface);}
+    .stApp button[data-testid*="stBaseButton-primary"] {
+        background: #245D49; border-color: #245D49; color: #FFFFFF;
+    }
+    .stApp button[data-testid*="stBaseButton-primary"] p {color: #FFFFFF;}
+    .stApp button[data-testid*="stBaseButton-primary"]:hover {background: #194737; border-color: #194737;}
+    .stApp button[data-testid*="stBaseButton-secondary"]:hover,
+    .stApp button[data-testid*="stBaseButton-tertiary"]:hover {
+        background: var(--ui-tint); border-color: var(--ui-accent);
+    }
+    .stApp button:focus-visible {outline: 2px solid var(--ui-accent); outline-offset: 2px;}
+
+    /* ---------- inputs, uploader, expander ---------- */
+    [data-testid="stChatInput"] > div {
+        background: var(--ui-surface); border-color: var(--ui-line); border-radius: .9rem;
+    }
+    [data-testid="stChatInput"] :is([data-baseweb="textarea"], textarea) {
+        background: transparent !important; color: var(--ui-ink);
+    }
+    [data-testid="stChatInput"] textarea::placeholder {color: var(--ui-muted);}
+    [data-testid="stChatInput"] button {color: var(--ui-ink);}
+    [data-testid="stBottomBlockContainer"] {max-width: 920px; margin-inline: auto;}
+    [data-testid="stTextInput"] :is([data-baseweb="input"], [data-baseweb="base-input"], input) {
+        background: var(--ui-surface) !important; color: var(--ui-ink) !important;
+        border-color: var(--ui-line);
+    }
+    [data-testid="stFileUploaderDropzone"], [data-testid="stExpander"] details {
+        background: var(--ui-surface); color: var(--ui-ink); border-color: var(--ui-line);
+    }
+    [data-testid="stFileUploaderDropzone"] small {color: var(--ui-muted);}
+
+    /* ---------- sidebar ---------- */
+    [data-testid="stSidebarContent"] {
+        display: flex; flex-direction: column; height: 100%; overflow: hidden;
+    }
+    [data-testid="stSidebarUserContent"] {
+        display: flex; flex-direction: column; flex: 1 1 0;
+        min-height: 0; padding: .45rem .75rem .55rem; overflow: hidden;
+    }
+    [data-testid="stSidebarUserContent"] > div,
+    [data-testid="stLayoutWrapper"]:has(> .st-key-sidebar_workspace),
+    .st-key-sidebar_workspace {
+        display: flex; flex-direction: column; flex: 1 1 0; min-height: 0;
+    }
+    .st-key-sidebar_workspace {gap: 0;}
+    .st-key-sidebar_header {padding: 0 .2rem .65rem;}
+    .st-key-sidebar_workspace > [data-testid="stLayoutWrapper"]:has(> .st-key-sidebar_scroll),
+    .st-key-sidebar_workspace > .st-key-sidebar_scroll {
+        flex: 1 1 0; min-height: 0; overflow-y: auto;
+        overscroll-behavior: contain; scrollbar-width: thin;
+    }
+    .st-key-sidebar_scroll {padding: .15rem .25rem .5rem .1rem;}
+    .st-key-sidebar_footer {
+        border-top: 1px solid var(--ui-line); padding: .55rem .2rem 0;
+    }
+    .sidebar-profile {display:flex; align-items:center; gap:.55rem; min-width:0;}
+    .sidebar-profile strong {overflow-wrap:anywhere; color:var(--ui-ink); font-size:.9rem;}
+    .sidebar-avatar {
+        display:grid; place-items:center; flex:0 0 1.65rem; height:1.65rem;
+        border-radius:50%; background:var(--ui-tint); color:var(--ui-accent);
+        font-size:.72rem; font-weight:700;
+    }
+    .st-key-sidebar_footer button {min-height:1.75rem; padding:.08rem .2rem;}
+    .side-brand {display: flex; gap: .65rem; align-items: center; margin: 0 0 .25rem;}
+    .side-brand strong {display: block; color: var(--ui-ink); line-height: 1.2;}
+    .side-brand small {display: block; color: var(--ui-muted);}
+    .side-symbol {
+        display: grid; place-items: center; flex: 0 0 2.1rem; height: 2.1rem;
+        background: var(--ui-tint); color: var(--ui-accent);
+        border-radius: .6rem; font-size: 1.15rem; font-weight: 700;
+    }
+    .side-label {
+        margin: .5rem 0 0; padding: 0 .5rem; color: var(--ui-muted); font-size: .72rem;
+        font-weight: 650; letter-spacing: .06em; text-transform: uppercase;
+    }
+
+    /* chat list: tang rows, left aligned, sirf text (Claude / ChatGPT jaisa) */
+    .st-key-chat_history {gap: 2px !important;}
+    .st-key-chat_history [data-testid="stElementContainer"] {margin: 0 !important;}
+    .st-key-chat_history button {
+        display: flex !important; justify-content: flex-start !important; align-items: center;
+        width: 100%; height: 2.1rem !important; min-height: 2.1rem !important;
+        padding: 0 .65rem !important; margin: 0 !important;
+        border: 0 !important; border-radius: .55rem !important;
+        background: transparent !important; box-shadow: none !important;
+    }
+    .st-key-chat_history button > div {width: 100%; justify-content: flex-start !important; text-align: left;}
+    .st-key-chat_history button [data-testid="stMarkdownContainer"] {width: 100%; text-align: left !important;}
+    .st-key-chat_history button p {
+        margin: 0; width: 100%; text-align: left !important; overflow: hidden;
+        text-overflow: ellipsis; white-space: nowrap; font-size: .88rem; font-weight: 450;
+    }
+    .st-key-chat_history button:hover {background: var(--ui-tint) !important;}
+    [class*="st-key-active_chat_"] button {background: var(--ui-tint) !important;}
+    [class*="st-key-active_chat_"] button p {font-weight: 650; color: var(--ui-accent);}
+
+    [class*="st-key-report_content_"] {
+        margin-left: -1rem; width: calc(100% + 1rem);
+    }
+
+    [class*="st-key-report_export_"] {
+        max-width: min(100%, 26rem);
+    }
+    [class*="st-key-report_export_"] [data-testid="stExpander"] details {
+        background: transparent; border: 0; overflow: visible;
+    }
+    [class*="st-key-report_export_"] [data-testid="stExpander"] summary {
+        width: fit-content; min-height: 2.5rem; padding: .4rem .8rem;
+        color: var(--ui-ink); background: var(--ui-surface);
+        border: 1px solid var(--ui-line); border-radius: .65rem;
+    }
+    [class*="st-key-report_export_"] [data-testid="stExpander"] summary:hover {
+        background: var(--ui-tint); border-color: var(--ui-accent);
+    }
+    [class*="st-key-report_export_"] [data-testid="stExpander"] details[open] > :not(summary) {
+        margin-top: .35rem; padding: .85rem;
+        color: var(--ui-ink); background: var(--ui-surface);
+        border: 1px solid var(--ui-line); border-radius: .75rem;
+        box-shadow: 0 .45rem 1.25rem rgb(0 0 0 / 12%);
+    }
+
+    .st-key-page_header {
+        padding-bottom: .8rem; border-bottom: 1px solid var(--ui-line);
+    }
+    .st-key-page_header .workspace-label {padding: 0; border: 0;}
+    .st-key-page_header [data-testid="stPopover"] {
+        display: flex; justify-content: flex-end;
+    }
+    .st-key-page_header [data-testid="stPopover"] button {
+        color: var(--ui-ink) !important; background: transparent !important;
+        border: 0 !important; border-radius: .6rem !important;
+    }
+    .st-key-page_header [data-testid="stPopover"] button:hover {
+        background: var(--ui-tint) !important;
+    }
+
+    /* ---------- welcome screen ---------- */
+    .workspace-label {
+        padding: 0 0 .8rem; border-bottom: 1px solid var(--ui-line);
+        color: var(--ui-muted); font-size: .82rem; font-weight: 650;
+    }
+    .page-heading {
+        padding: clamp(1.35rem, 4vw, 2.75rem);
+        margin: clamp(.25rem, 4vh, 2rem) 0 .25rem;
+        border: 1px solid var(--ui-line); border-radius: 1.35rem;
+        background-color: var(--ui-tint);
+        background-image: linear-gradient(to right, var(--ui-tint) 44%, transparent),
+            linear-gradient(var(--ui-line) 1px, transparent 1px),
+            linear-gradient(90deg, var(--ui-line) 1px, transparent 1px);
+        background-size: auto, 28px 28px, 28px 28px;
+    }
+    .page-heading h1 {
+        margin: 0; padding: 0; max-width: 18ch; line-height: 1.12;
+        font-size: clamp(1.9rem, 4vw, 3rem); letter-spacing: -.045em; font-weight: 720;
+    }
+    .page-heading p {color: var(--ui-muted); margin: .6rem 0 0;}
+    .st-key-start_actions .stButton button {justify-content: flex-start;}
+
+    /* ---------- chat bubbles ---------- */
+    [data-testid="stChatMessage"] {
+        background: var(--ui-surface); color: var(--ui-ink);
+        border: 1px solid var(--ui-line); border-radius: 1rem; padding: 1rem;
+    }
+    [data-testid="stChatMessageContent"] {min-width: 0; overflow-wrap: anywhere;}
+    [class*="st-key-user_message_"] [data-testid="stChatMessage"] {
+        flex-direction: row-reverse; margin-left: auto; width: fit-content;
+        max-width: 88%; background: var(--ui-tint);
+    }
+    [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] {overflow-x: auto;}
+    [data-testid="stChatMessage"] table {width: 100%; border-collapse: collapse; font-size: .92rem;}
+    [data-testid="stChatMessage"] :is(th, td) {
+        border: 1px solid var(--ui-line); padding: .4rem .6rem; vertical-align: top; color: var(--ui-ink);
+    }
+    [data-testid="stChatMessage"] th {background: var(--ui-tint);}
+
+    /* ---------- compliance report ---------- */
+    .report-result {margin: 0 0 .8rem;}
+    .report-badge {
+        display: inline-block; border-radius: 99px; padding: .2rem .65rem;
+        font-size: .8rem; font-weight: 700; line-height: 1.5;
+    }
+    .report-badge.pass {background: #D6F3E5; color: #13553B;}
+    .report-badge.fail {background: #FFE1DF; color: #8F2622;}
+    .report-badge.incomplete {background: #FFECC7; color: #71470C;}
+    .report-result p {color: var(--ui-ink); margin: .45rem 0 0;}
+
+    /* ---------- mobile ---------- */
+    @media (max-width: 640px) {
+        .block-container {padding: 3rem 1rem 1rem;}
+        [data-testid="stChatMessage"] {padding: .7rem; gap: .5rem;}
+        .st-key-example_actions [data-testid="stHorizontalBlock"] {flex-direction: column; gap: .45rem;}
+        .st-key-example_actions [data-testid="stColumn"] {
+            width: 100% !important; flex: 1 1 auto !important; min-width: 0;
+        }
+    }
+    </style>"""
+
+
+# Theme CSS sab se pehle lagti hai. Toggle ki value session_state mein pehle se hoti hai.
+st.session_state.setdefault("dark_mode", False)
+st.html(theme_css(st.session_state["dark_mode"]))
 
 
 # =====================================================================
 # 2. USER (guest ya Google sign-in)
 # =====================================================================
-def get_user():
-    """Returns (user_id, naam, auth_on, logged_in).
+def nice_name(name, email):
+    """Google ke naam ko saaf karke Title Case mein dikhata hai."""
+    name = " ".join((name or "").split())
+    if not name:
+        return (email or "").split("@")[0] or "Your account"
+    return name.title()
 
-    - secrets.toml mein [auth] nahi  -> ek local 'guest' user, chats save hoti hain
-    - [auth] hai, sign-in nahi kiya  -> guest mode: chat chalti hai, chats save nahi dikhti
-    - [auth] hai, sign-in kiya       -> Google user, chats email ke naam se save hoti hain
-    """
+
+def get_user():
+    """Return the account identity or a tab-specific guest ID."""
     try:
         auth_on = "auth" in st.secrets
     except Exception:
         auth_on = False
 
-    if not auth_on:
-        return "guest", "Guest", False, False
-
-    if getattr(st.user, "is_logged_in", False):
-        return st.user.email, (st.user.name or st.user.email), True, True
+    if auth_on and getattr(st.user, "is_logged_in", False):
+        email = getattr(st.user, "email", None) or "user"
+        return email, nice_name(getattr(st.user, "name", None), email), True, True
 
     # Har guest ko apni alag id, taake guests ki chats mix na hon
     if "guest_id" not in st.session_state:
         st.session_state["guest_id"] = f"guest_{uuid.uuid4().hex[:8]}"
-    return st.session_state["guest_id"], "Guest", True, False
+    return st.session_state["guest_id"], "Guest", auth_on, False
 
 
 user_id, user_name, auth_on, logged_in = get_user()
-can_save = (
-    logged_in or not auth_on
-)  # guest (auth ke saath) ko chat history nahi dikhate
+if logged_in:
+    agent = signed_in_agent
+else:
+    if "guest_agent" not in st.session_state:
+        st.session_state["guest_agent"] = create_agent(InMemoryDb())
+    agent = st.session_state["guest_agent"]
+    st.session_state.setdefault("guest_chats", {})
 
 # Streamlit har click par poori file dobara chalata hai, isliye state yahan rakhte hain
 st.session_state.setdefault("messages", [])  # screen par dikhne wali chat
 st.session_state.setdefault("session_id", str(uuid.uuid4()))  # is chat ki database id
+st.session_state.setdefault(
+    "review_nonce", 0
+)  # drawing-review form ko naya karne ke liye
 
 
 # =====================================================================
@@ -184,7 +414,11 @@ def clean_user_text(content):
 
 # ---------- chats: list / load / new ----------
 def list_chats(uid):
-    """Is user ki saved chats (naye pehle). Agno inhein SQLite database mein rakhta hai."""
+    """List chats in the guest tab or in the signed-in account."""
+    if not logged_in:
+        chats = st.session_state["guest_chats"]
+        return [{"id": key, "name": chats[key]["name"]} for key in reversed(chats)]
+
     try:
         sessions = agent.db.get_sessions(user_id=uid, session_type=SessionType.AGENT)
     except Exception:
@@ -201,8 +435,20 @@ def list_chats(uid):
     return chats[:30]
 
 
+def reset_review_form():
+    """Drawing-review form (uploader + note) ko khali karta hai."""
+    st.session_state.pop("show_drawing_review", None)
+    st.session_state["review_nonce"] += 1
+
+
 def load_chat(session_id):
-    """Database se purani chat nikal kar screen par rakhta hai."""
+    """Restore the conversation from the current tab or the account database."""
+    if not logged_in:
+        st.session_state["messages"] = st.session_state["guest_chats"][session_id]["messages"]
+        st.session_state["session_id"] = session_id
+        reset_review_form()
+        return
+
     messages = []
     for m in agent.get_chat_history(session_id=session_id):
         content = m.content if isinstance(m.content, str) else ""
@@ -226,41 +472,149 @@ def load_chat(session_id):
             messages.append({"role": "assistant", "content": content})
     st.session_state["messages"] = messages
     st.session_state["session_id"] = session_id
+    reset_review_form()
 
 
 def new_chat():
     st.session_state["messages"] = []
     st.session_state["session_id"] = str(uuid.uuid4())
+    reset_review_form()
+
+
+# ---------- report: jawab ko hisson mein todna ----------
+def split_report(content):
+    """Agent ka Markdown report parhta hai.
+    Returns (result, reason, sections, intro, notes) ya None agar ye report nahi hai.
+    `sections` ek dict hai: {1: text, 2: text, ... 6: text}."""
+    marks = []  # (section number, title, heading start, heading end)
+    for h in REPORT_HEADING.finditer(content):
+        text = h[1].replace("**", "").replace("__", "").strip()
+        m = re.match(r"(?:([1-6])\.\s*)?(.*)", text)
+        number = (
+            int(m[1])
+            if m[1]
+            else (1 if text.lower().startswith("overall result") else None)
+        )
+        if number:
+            marks.append((number, m[2].strip(), h.start(), h.end()))
+
+    if (
+        not marks
+        or marks[0][0] != 1
+        or not marks[0][1].lower().startswith("overall result")
+    ):
+        return None
+
+    sections = {}
+    for i, (number, _title, _start, end) in enumerate(marks):
+        stop = marks[i + 1][2] if i + 1 < len(marks) else len(content)
+        sections[number] = content[end:stop].strip()
+
+    # Result line: ya heading ke saath ("Overall result: NOT COMPLIANT - ...") ya uske neeche pehli line
+    inline = re.sub(r"(?i)^overall result\s*:?\s*", "", marks[0][1]).strip()
+    first, _, rest = sections[1].partition("\n")
+    candidate = inline or first.replace("**", "").replace("__", "").strip()
+    notes = sections[1] if inline else rest.strip()
+    match = REPORT_RESULT.fullmatch(candidate)
+    if not match:
+        return None
+
+    intro = content[: marks[0][2]].strip()
+    return match[1].upper(), (match[2] or "").strip(), sections, intro, notes
+
+
+def mark_results(table_md):
+    """PASS / FAIL / CANNOT CHECK ke saath icon lagata hai (sirf screen ke liye)."""
+    return re.sub(
+        r"\|\s*(PASS|FAIL|CANNOT CHECK)\s*(?=\|)",
+        lambda m: "| " + CHECK_ICONS[m[1]] + " ",
+        table_md,
+    )
+
+
+def has_content(text):
+    return bool(text) and text.strip("*_. \n").lower() != "none"
 
 
 # ---------- screen par message dikhana ----------
-def render_downloads(index, msg):
-    """Compliance report wale jawab ke neeche download buttons."""
-    if msg["role"] == "assistant" and "Overall result" in msg["content"]:
-        c1, c2 = st.columns(2)
-        c1.download_button(
-            "Download report (HTML, then Print -> Save as PDF)",
-            to_html(msg["content"]),
-            file_name="report.html",
-            mime="text/html",
-            key=f"html_{index}",
-        )
-        c2.download_button(
-            "Download report (Markdown)",
-            msg["content"],
-            file_name="report.md",
-            key=f"md_{index}",
-        )
+def render_downloads(index, content):
+    with st.container(key=f"report_export_{index}"):
+        with st.expander("Export report", icon=":material/download:"):
+            st.download_button(
+                "Printable HTML",
+                to_html(content),
+                file_name="report.html",
+                mime="text/html",
+                key=f"html_{index}",
+                on_click="ignore",
+                width="stretch",
+            )
+            st.download_button(
+                "Markdown",
+                content,
+                file_name="report.md",
+                mime="text/markdown",
+                key=f"md_{index}",
+                on_click="ignore",
+                width="stretch",
+            )
+            st.caption("Open the HTML file and choose Print to save it as a PDF.")
+
+
+def render_report(report):
+    """Report ko saaf shakal mein dikhata hai: badge, violations, check table, baqi tafseel expander mein."""
+    result, reason, sections, intro, notes = report
+    if intro:
+        st.markdown(intro)
+
+    label, style = RESULT_STYLES[result]
+    summary = f'<span class="report-badge {style}">{label}</span>'
+    if reason:
+        summary += f"<p>{escape(reason)}</p>"
+    st.html(f'<div class="report-result">{summary}</div>')
+    if notes:
+        st.markdown(notes)
+
+    for number, title in ((4, "Violations"), (5, "Could not be checked")):
+        if has_content(sections.get(number)):
+            st.markdown(f"#### {title}\n\n{sections[number]}")
+
+    if has_content(sections.get(3)):
+        st.markdown("#### Compliance checks")
+        st.markdown(mark_results(sections[3]))
+
+    extra = ((2, "Values read from the drawing"), (6, "Notes"))
+    if any(has_content(sections.get(number)) for number, _ in extra):
+        with st.expander("Values read from the drawing and notes"):
+            for number, title in extra:
+                if has_content(sections.get(number)):
+                    st.markdown(f"#### {title}\n\n{sections[number]}")
 
 
 def render_message(index, msg):
-    """Ek message: images, attachment ka naam, text, aur download buttons."""
+    """Ek message: error, ya attachment + images + text/report, aur download buttons."""
+    if msg.get("is_error"):
+        st.error(msg["content"])
+        return
+    if msg.get("file_name"):
+        st.caption("Attachment · " + msg["file_name"])
     for img in msg.get("images", []):
-        st.image(img)
-    if msg.get("file_name") and not msg.get("images"):
-        st.caption("Attached: " + msg["file_name"])
-    st.markdown(msg["content"])
-    render_downloads(index, msg)
+        st.image(img, width=360)
+
+    content = msg["content"]
+    report = split_report(content) if msg["role"] == "assistant" else None
+    has_report_content = report or (
+        msg["role"] == "assistant" and "Overall result" in content
+    )
+    if has_report_content:
+        with st.container(key=f"report_content_{index}"):
+            if report:
+                render_report(report)
+            else:
+                st.markdown(content)
+            render_downloads(index, content)
+    else:
+        st.markdown(content)
 
 
 # =====================================================================
@@ -314,14 +668,14 @@ def stream_answer(message, media, path, status, info):
                         info["error"] = ev.content
                         continue
                     if not started:
-                        status.empty()  # "Thinking..." hata do, jawab shuru ho gaya
+                        status.empty()  # status text hata do, jawab shuru ho gaya
                         started = True
                     yield ev.content
 
             elif ev.event == RunEvent.tool_call_started:
                 name = ev.tool.tool_name
                 info["tools"].append(name)
-                status.caption(TOOL_TEXT.get(name, "Working..."))
+                status.caption(TOOL_TEXT.get(name, "Working…"))
 
             elif ev.event == getattr(RunEvent, "run_error", None):
                 info["error"] = str(ev.content)
@@ -336,91 +690,178 @@ def stream_answer(message, media, path, status, info):
 # =====================================================================
 # 5. SIDEBAR
 # =====================================================================
-with st.sidebar:
-    # --- Sabse upar: naam + Sign in / Sign out ---
-    if auth_on:
-        left, right = st.columns([3, 2], vertical_alignment="center")
-        left.markdown(f"👤 **{user_name}**")
-        if logged_in:
-            right.button("Sign out", on_click=st.logout, key="btn_signout")
-        else:
-            right.button("Sign in", on_click=st.login, key="btn_signin")
-            st.caption("Guest mode: you can chat freely. Sign in to save your chats.")
-        st.divider()
+def sign_out():
+    new_chat()
+    st.logout()
 
-    # --- Nayi chat ---
-    if st.button("➕ New chat", key="btn_new_chat"):
-        new_chat()
-        st.rerun()
 
-    # --- Purani chats ---
-    st.subheader("Your chats")
-    if can_save:
+def render_account():
+    if logged_in:
+        initials = "".join(word[0] for word in user_name.split()[:2]).upper()
+        st.html(
+            f'<div class="sidebar-profile"><span class="sidebar-avatar" aria-hidden="true">'
+            f'{escape(initials)}</span><strong>{escape(user_name)}</strong></div>'
+        )
+        st.button("Sign out", icon=":material/logout:", on_click=sign_out,
+                  key="btn_signout", type="tertiary")
+    else:
+        st.button("Sign in with Google", icon=":material/login:", on_click=st.login,
+                  key="btn_signin", width="stretch")
+
+
+with st.sidebar, st.container(key="sidebar_workspace", gap=None):
+    with st.container(key="sidebar_header", gap=None):
+        st.html(
+            '<div class="side-brand"><span class="side-symbol" aria-hidden="true">&#9638;</span>'
+            '<div><strong>Karachi Building Desk</strong><small>KBTPR 2002</small></div></div>'
+        )
+    with st.container(key="sidebar_scroll", gap="small"):
+        if st.button(
+            "New chat",
+            icon=":material/add:",
+            key="btn_new_chat",
+            type="primary",
+            width="stretch",
+        ):
+            new_chat()
+            st.rerun()
+
+        st.html('<div class="side-label">Chat history</div>')
         chats = list_chats(user_id)
         if not chats:
-            st.caption("No saved chats yet.")
-        for chat in chats:
-            current = "> " if chat["id"] == st.session_state["session_id"] else ""
-            if st.button(current + chat["name"], key=f"chat_{chat['id']}"):
-                load_chat(chat["id"])
-                st.rerun()
-    else:
-        st.caption("Sign in to keep a history of your chats.")
+            st.caption("No chats yet." if logged_in else "Guest chats clear when you refresh.")
+        else:
+            with st.container(key="chat_history", gap=None):
+                for chat in chats:
+                    is_active = chat["id"] == st.session_state["session_id"]
+                    if st.button(
+                        " ".join(chat["name"].split()),
+                        key=("active_chat_" if is_active else "chat_") + chat["id"],
+                        help=chat["name"],
+                        type="tertiary",
+                        width="stretch",
+                    ):
+                        load_chat(chat["id"])
+                        st.rerun()
 
-    st.divider()
+        st.toggle("Dark mode", key="dark_mode")
+        with st.expander("About this tool"):
+            st.write("Source: KBTPR 2002 (web copy, last updated 2014).")
+            st.warning(
+                "This is a pre-check, not a replacement for a licensed engineer or the authority's approval. "
+                "The regulation text does not include recent amendments and some parts are incomplete. "
+                "AI answers can be wrong: verify important numbers."
+            )
 
-    # --- Theme + About ---
-    dark = st.toggle("🌙 Dark mode", key="dark_mode")
-
-    with st.expander("About this tool"):
-        st.write("Source: KBTPR 2002 (web copy, last updated 2014).")
-        st.warning(
-            "This is a pre-check, not a replacement for a licensed engineer or the authority's approval. "
-            "The regulation text does not include recent amendments and some parts are incomplete. "
-            "AI answers can be wrong: verify important numbers."
-        )
-
-    st.markdown(theme_css(dark), unsafe_allow_html=True)  # toggle ke mutabiq rang lagao
+    if auth_on:
+        with st.container(key="sidebar_footer", gap=None):
+            render_account()
 
 
 # =====================================================================
 # 6. MAIN CHAT
 # =====================================================================
-st.markdown(
-    "<h2 style='margin-bottom:0'>Karachi Construction Regulations Assistant</h2>"
-    "<p style='color:#64748B;margin-top:4px'>KBTPR 2002 | Ask questions, or attach a drawing / PDF for a compliance pre-check</p>",
-    unsafe_allow_html=True,
-)
+with st.container(key="page_header"):
+    st.html('<div class="workspace-label">Karachi Building Desk ? KBTPR 2002</div>')
 
-# Ab tak ki saari messages dikhao
-for i, m in enumerate(st.session_state["messages"]):
-    with st.chat_message(m["role"]):
-        render_message(i, m)
 
-# Example button dabane par sawal "pending" mein rakha jata hai aur page dobara chalta hai
-pending = st.session_state.pop("pending", None)
+def ask_example(question):
+    """Example button: sawal seedha bhej do (agle run mein `pending_question` se uthaya jata hai)."""
+    st.session_state["pending_question"] = question
 
-# Khali chat par welcome text + example buttons
+
+def open_drawing_review():
+    st.session_state["show_drawing_review"] = True
+
+
+def close_drawing_review():
+    st.session_state["show_drawing_review"] = False
+
+
+pending = st.session_state.pop("pending_question", None)
+review_submission = None
+welcome = st.empty()
+
+# ---------- welcome screen (sirf khali chat par) ----------
 if not st.session_state["messages"] and not pending:
-    st.markdown("#### How can I help?")
-    st.write(
-        "Ask about the Karachi building regulations, or use the + button in the box below "
-        "to attach a drawing or PDF for a review. Try one of these:"
-    )
-    for n, (col, example) in enumerate(zip(st.columns(len(EXAMPLES)), EXAMPLES)):
-        if col.button(example, key=f"example_{n}"):
-            st.session_state["pending"] = example
-            st.rerun()
+    drawing_mode = st.session_state.get("show_drawing_review", False)
+    nonce = st.session_state["review_nonce"]
+    with welcome.container():
+        if not drawing_mode:
+            st.html(
+                '<header class="page-heading"><h1>What are you planning to build?</h1>'
+                "<p>Ask about building rules in Karachi or upload a drawing for a pre-check.</p></header>"
+            )
+        with st.container(key="start_actions"):
+            if drawing_mode:
+                st.button(
+                    "Back to questions",
+                    icon=":material/arrow_back:",
+                    on_click=close_drawing_review,
+                )
+            else:
+                st.button(
+                    "Review a drawing",
+                    icon=":material/upload_file:",
+                    type="primary",
+                    on_click=open_drawing_review,
+                )
+
+        if drawing_mode:
+            with st.container(border=True, key="drawing_review"):
+                drawing = st.file_uploader(
+                    "Upload a drawing (PDF, PNG, JPG or WebP)",
+                    type=FILE_TYPES,
+                    key=f"review_drawing_{nonce}",
+                )
+                if drawing and not drawing.name.lower().endswith(".pdf"):
+                    st.image(drawing.getvalue(), width=240)
+                review_note = st.text_input(
+                    "Review instructions (optional)",
+                    placeholder="For example, check the open spaces shown on this plan",
+                    key=f"review_note_{nonce}",
+                )
+                if st.button(
+                    "Run compliance pre-check",
+                    type="primary",
+                    disabled=drawing is None,
+                    key=f"review_run_{nonce}",
+                ):
+                    review_submission = (review_note.strip(), drawing)
+        else:
+            with st.container(key="example_actions"):
+                st.caption("Try a question")
+                for col, (label, example) in zip(st.columns(len(EXAMPLES)), EXAMPLES):
+                    col.button(
+                        label,
+                        width="stretch",
+                        on_click=ask_example,
+                        args=(example,),
+                        key=f"example_{label}",
+                    )
+
+# ---------- ab tak ki saari messages ----------
+for i, msg in enumerate(st.session_state["messages"]):
+    avatar = ":material/domain:" if msg["role"] == "assistant" else ":material/person:"
+    with st.container(key=f'{msg["role"]}_message_{i}'):
+        with st.chat_message(msg["role"], avatar=avatar):
+            render_message(i, msg)
 
 prompt = st.chat_input(
-    "Ask a question, or attach a drawing / PDF",
-    accept_file=True,
-    file_type=["png", "jpg", "jpeg", "webp", "pdf"],
+    "Ask a question or attach a PDF or image", accept_file=True, file_type=FILE_TYPES
 )
+
+
+def chat_title(message):
+    if message.get("file_name") and message["content"] == "(attached a file)":
+        return f"Review: {message['file_name']}"
+    return " ".join(message["content"].split())[:40] or "Chat"
 
 
 def handle_question(text, upload):
     """Naya sawal: user ka message dikhao -> agent chalao -> jawab dikhao aur save karo."""
+    messages = st.session_state["messages"]
+
     # 1) User ka message
     user_msg = {
         "role": "user",
@@ -430,38 +871,65 @@ def handle_question(text, upload):
     }
     if upload is not None and not upload.name.lower().endswith(".pdf"):
         user_msg["images"] = [upload.getvalue()]
-    st.session_state["messages"].append(user_msg)
-    with st.chat_message("user"):
-        render_message(len(st.session_state["messages"]) - 1, user_msg)
+    messages.append(user_msg)
+    if not logged_in:
+        chats = st.session_state["guest_chats"]
+        session_id = st.session_state["session_id"]
+        chat = chats.pop(session_id, None)
+        chats[session_id] = chat or {"name": chat_title(user_msg), "messages": messages}
+    index = len(messages) - 1
+    with st.container(key=f"user_message_{index}"):
+        with st.chat_message("user", avatar=":material/person:"):
+            render_message(index, user_msg)
 
     # 2) Agent ka jawab (streaming)
-    with st.chat_message("assistant"):
+    with st.chat_message("assistant", avatar=":material/domain:"):
         status = st.empty()
-        status.caption("Thinking...")
+        status.caption("Reading the drawing…" if upload else "Preparing an answer…")
         info = {"tools": [], "error": None}
 
         message, media, path = prepare(text, upload)
-        answer = st.write_stream(stream_answer(message, media, path, status, info))
+        answer_slot = st.empty()
+        with answer_slot.container():
+            answer = st.write_stream(stream_answer(message, media, path, status, info))
         status.empty()
 
-        # 3) Error ya khali jawab
+        # 3) Error ya khali jawab: screen par error dikhao aur state mein bhi rakho
+        problem = None
         if info["error"] or looks_like_error(answer or ""):
-            st.error(explain_error(info["error"] or answer))
-            return
-        if not (answer or "").strip():
-            st.error("No answer came back. Please try again.")
+            problem = explain_error(info["error"] or answer)
+        elif not (answer or "").strip():
+            problem = "No answer came back. Please try again."
+        if problem:
+            answer_slot.empty()
+            messages.append({"role": "assistant", "content": problem, "is_error": True})
+            st.error(problem)
+            if not logged_in:
+                st.rerun()
             return
 
-        # 4) Theek jawab: save karo aur download buttons dikhao
-        reply = {"role": "assistant", "content": answer}
-        st.session_state["messages"].append(reply)
-        render_downloads(len(st.session_state["messages"]) - 1, reply)
+        # 4) Theek jawab: save karo, report ko saaf shakal do, download buttons dikhao
+        messages.append({"role": "assistant", "content": answer})
+        index = len(messages) - 1
+        report = split_report(answer)
+        if report:
+            answer_slot.empty()
+            with answer_slot.container():
+                with st.container(key=f"report_content_{index}"):
+                    render_report(report)
+                    render_downloads(index, answer)
+        elif "Overall result" in answer:
+            with st.container(key=f"report_content_{index}"):
+                render_downloads(index, answer)
 
-        # 5) Pehle sawal-jawab ke baad chat ko naam do, taake sidebar mein nazar aaye
-        if len(st.session_state["messages"]) == 2:
-            title = (
-                text[:40] if text else (f"Review: {upload.name}" if upload else "Chat")
-            )
+        if not logged_in:
+            st.rerun()
+
+        good_replies = [
+            m for m in messages if m["role"] == "assistant" and not m.get("is_error")
+        ]
+        if len(good_replies) == 1:
+            title = chat_title(next(m for m in messages if m["role"] == "user"))
             try:
                 agent.set_session_name(
                     session_id=st.session_state["session_id"], session_name=title
@@ -471,9 +939,19 @@ def handle_question(text, upload):
             st.rerun()
 
 
+# ---------- kaun sa sawal aaya? ----------
+question = None  # (text, upload)
 if pending:
-    handle_question(pending, None)
+    question = (pending, None)
+elif review_submission:
+    question = review_submission
 elif prompt:
-    handle_question(
-        (prompt.text or "").strip(), prompt.files[0] if prompt.files else None
-    )
+    # chat_input file ke saath ChatInputValue deta hai, warna sirf text
+    text = (getattr(prompt, "text", prompt) or "").strip()
+    files = getattr(prompt, "files", None) or []
+    question = (text, files[0] if files else None)
+
+if question and (question[0] or question[1] is not None):
+    welcome.empty()
+    reset_review_form()
+    handle_question(*question)

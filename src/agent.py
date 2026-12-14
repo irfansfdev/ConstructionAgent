@@ -58,24 +58,28 @@ docling_tools = DoclingTools(
     pdf_document_timeout=120.0,
 )
 
-# Chat memory: Agno stores every session in a SQLite file and adds the last runs to the context
-os.makedirs("storage", exist_ok=True)
+def create_agent(db):
+    """Build the regulations agent with the supplied chat storage."""
+    return Agent(
+        name="KBTPR Compliance Reviewer",
+        model=Gemini(id=GEMINI_MODEL, thinking_level="low"),
+        knowledge=knowledge,
+        search_knowledge=True,
+        tools=[docling_tools],
+        instructions=INSTRUCTIONS,
+        markdown=True,
+        db=db,
+        add_history_to_context=True,
+        num_history_runs=2,
+        retries=2,
+        delay_between_retries=3,
+        exponential_backoff=True,
+    )
 
-agent = Agent(
-    name="KBTPR Compliance Reviewer",
-    model=Gemini(id=GEMINI_MODEL, thinking_level="low"),
-    knowledge=knowledge,
-    search_knowledge=True,
-    tools=[docling_tools],
-    instructions=INSTRUCTIONS,
-    markdown=True,
-    db=SqliteDb(db_file="storage/chat.db"),
-    add_history_to_context=True,
-    num_history_runs=2,
-    retries=2,
-    delay_between_retries=3,
-    exponential_backoff=True,
-)
+
+os.makedirs("storage", exist_ok=True)
+agent = create_agent(SqliteDb(db_file="storage/chat.db"))
+
 
 if __name__ == "__main__":
     while True:
