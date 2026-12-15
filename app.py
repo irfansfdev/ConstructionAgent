@@ -13,9 +13,9 @@ File ke hisse (upar se neeche):
 """
 
 import datetime
-import os
 import re
-import tempfile
+from pathlib import Path
+from time import sleep
 import uuid
 from html import escape
 
@@ -28,6 +28,7 @@ from agno.media import File, Image
 
 from src.agent import agent as signed_in_agent
 from src.agent import create_agent
+from src.drawing_pdf import SelectedPdf, pdf_page_count, select_pdf_pages
 
 # =====================================================================
 # 1. SETTINGS
@@ -41,16 +42,23 @@ st.set_page_config(
 # Agent tool ke naam -> user ko dikhne wala status text
 TOOL_TEXT = {
     "search_knowledge_base": "Checking the regulations…",
-    "convert_to_markdown": "Reading the drawing…",
 }
 
 # User ke message ke baad agent ko technical lines bheji jati hain. Purani chat dikhate waqt kaat dete hain.
 MARKERS = [
     "\n\nThe uploaded file is at this path:",
     "\n\nThe image is attached so you can look at it.",
+    "\n\nAttached drawing: ",
 ]
 
-FILE_TYPES = ("pdf", "png", "jpg", "jpeg", "webp")
+DRAWING_MIME_TYPES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+}
+FILE_TYPES = tuple(suffix[1:] for suffix in DRAWING_MIME_TYPES)
 EXAMPLES = (
     (
         "Setbacks",
@@ -168,16 +176,27 @@ def theme_css(dark):
     }
     .st-key-sidebar_scroll {padding: .15rem .25rem .5rem .1rem;}
     .st-key-sidebar_footer {
-        border-top: 1px solid var(--ui-line); padding: .55rem .2rem 0;
+        border-top: 1px solid var(--ui-line); padding: .45rem 0 0;
     }
-    .sidebar-profile {display:flex; align-items:center; gap:.55rem; min-width:0;}
-    .sidebar-profile strong {overflow-wrap:anywhere; color:var(--ui-ink); font-size:.9rem;}
+    .st-key-sidebar_account_row {
+        display: grid !important; grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center; gap: .3rem;
+    }
+    .sidebar-profile {display:flex; align-items:center; gap:.4rem; min-width:0;}
+    .sidebar-profile strong {
+        min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+        color:var(--ui-ink); font-size:.9rem;
+    }
     .sidebar-avatar {
         display:grid; place-items:center; flex:0 0 1.65rem; height:1.65rem;
         border-radius:50%; background:var(--ui-tint); color:var(--ui-accent);
         font-size:.72rem; font-weight:700;
     }
-    .st-key-sidebar_footer button {min-height:1.75rem; padding:.08rem .2rem;}
+    .st-key-sidebar_account_row button {
+        width: auto; min-height: 1.75rem; padding: .1rem .25rem; gap: .25rem;
+        white-space: nowrap;
+    }
+    .st-key-sidebar_account_row button p {font-size: .79rem; white-space: nowrap;}
     .side-brand {display: flex; gap: .65rem; align-items: center; margin: 0 0 .25rem;}
     .side-brand strong {display: block; color: var(--ui-ink); line-height: 1.2;}
     .side-brand small {display: block; color: var(--ui-muted);}
@@ -397,6 +416,10 @@ def explain_error(details):
         return "The AI service has reached its usage limit for now. Please try again later."
     if "UNAVAILABLE" in d or "503" in d:
         return "The AI service is busy right now. Please try again in a minute."
+    if "TIMEOUT" in d or "TIMED OUT" in d or "DEADLINE_EXCEEDED" in d:
+        return "The request timed out. Retry, or upload just the relevant drawing sheets."
+    if "INVALID_ARGUMENT" in d or "INVALID PDF" in d:
+        return "The service could not read the input. Check the file or upload the relevant sheet as an image."
     return "Something went wrong while answering. Please try again."
 
 
@@ -476,6 +499,7 @@ def load_chat(session_id):
 
 
 def new_chat():
+    st.session_state.pop("failed_request", None)
     st.session_state["messages"] = []
     st.session_state["session_id"] = str(uuid.uuid4())
     reset_review_form()
@@ -561,6 +585,18 @@ def render_downloads(index, content):
             st.caption("Open the HTML file and choose Print to save it as a PDF.")
 
 
+def split_report_notes(notes):
+    """Pull the measurement request out of the notes so it stays visible."""
+    before, _, last_line = notes.strip().rpartition("\n")
+    line = last_line.strip().lstrip("*_").strip()
+    request_prefixes = ("please provide:", "to complete the check")
+    if line.lower().startswith(request_prefixes) or (
+        line.endswith("?") and not line.startswith(("-", "|"))
+    ):
+        return before.strip(), last_line.strip()
+    return notes, ""
+
+
 def render_report(report):
     """Report ko saaf shakal mein dikhata hai: badge, violations, check table, baqi tafseel expander mein."""
     result, reason, sections, intro, notes = report
@@ -583,18 +619,24 @@ def render_report(report):
         st.markdown("#### Compliance checks")
         st.markdown(mark_results(sections[3]))
 
-    extra = ((2, "Values read from the drawing"), (6, "Notes"))
-    if any(has_content(sections.get(number)) for number, _ in extra):
+    report_notes, measurement_request = split_report_notes(sections.get(6, ""))
+    extra = (("Values read from the drawing", sections.get(2, "")), ("Notes", report_notes))
+    if any(has_content(content) for _, content in extra):
         with st.expander("Values read from the drawing and notes"):
-            for number, title in extra:
-                if has_content(sections.get(number)):
-                    st.markdown(f"#### {title}\n\n{sections[number]}")
+            for title, content in extra:
+                if has_content(content):
+                    st.markdown(f"#### {title}\n\n{content}")
+    if measurement_request:
+        st.info(measurement_request)
 
 
 def render_message(index, msg):
     """Ek message: error, ya attachment + images + text/report, aur download buttons."""
     if msg.get("is_error"):
         st.error(msg["content"])
+        failed = st.session_state.get("failed_request")
+        if failed and failed["session_id"] == st.session_state["session_id"] and index == len(st.session_state["messages"]) - 1:
+            st.button("Retry", key="retry_answer", icon=":material/refresh:", on_click=request_retry)
         return
     if msg.get("file_name"):
         st.caption("Attachment · " + msg["file_name"])
@@ -621,70 +663,72 @@ def render_message(index, msg):
 # 4. AGENT SE BAAT
 # =====================================================================
 def prepare(text, upload):
-    """Agent ke liye message banata hai. Attach ki hui file ek temporary path par save hoti hai.
-    Returns (message, media, temp_path)."""
     message = text or "The user attached a file and wrote no message."
-    media, path = {}, None
+    if upload is None:
+        return message, {}
 
-    if upload is not None:
-        suffix = os.path.splitext(upload.name)[1].lower()
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            tmp.write(upload.getvalue())
-            path = tmp.name
-
-        if suffix == ".pdf":
-            # PDF: model ko file bhi dete hain aur kehte hain pehle Docling se Markdown banao
-            media = {"files": [File(filepath=path)]}
-            message += (
-                f"\n\nThe uploaded file is at this path: {path}"
-                "\nThe original file is also attached so you can look at it."
-                "\nUse the Docling tool to convert this file to Markdown first, and read the result."
-            )
-        else:
-            # Image: model seedha dekh leta hai
-            media = {"images": [Image(filepath=path)]}
-            message += "\n\nThe image is attached so you can look at it."
-
-    return message, media, path
-
-
-def stream_answer(message, media, path, status, info):
-    """Agent chalata hai aur jawab tukdon mein yield karta hai (st.write_stream isi ko dikhata hai).
-    Tool ke naam aur errors `info` dictionary mein jama hote hain."""
-    started = False
-    try:
-        events = agent.run(
-            message,
-            user_id=user_id,
-            session_id=st.session_state["session_id"],
-            stream=True,
-            stream_events=True,
-            **media,
+    suffix = Path(upload.name).suffix.lower()
+    mime_type = DRAWING_MIME_TYPES[suffix]
+    data = upload.getvalue()
+    if suffix == ".pdf":
+        media = {"files": [File(content=data, mime_type=mime_type)]}
+    else:
+        media = {"images": [Image(content=data, mime_type=mime_type)]}
+    message = f"{message}\n\nAttached drawing: {upload.name}"
+    if isinstance(upload, SelectedPdf) and len(upload.pages) < upload.total_pages:
+        pages = ", ".join(map(str, upload.pages))
+        message += (
+            f"\nReview scope: source pages {pages} of {upload.total_pages}, in that order. "
+            "Use original page numbers in references and state the scope in the report notes."
         )
-        for ev in events:
-            if ev.event == RunEvent.run_content:
-                if isinstance(ev.content, str) and ev.content:
-                    if not started and looks_like_error(ev.content):
-                        info["error"] = ev.content
-                        continue
-                    if not started:
-                        status.empty()  # status text hata do, jawab shuru ho gaya
-                        started = True
-                    yield ev.content
+    return message, media
 
-            elif ev.event == RunEvent.tool_call_started:
-                name = ev.tool.tool_name
-                info["tools"].append(name)
-                status.caption(TOOL_TEXT.get(name, "Working…"))
 
-            elif ev.event == getattr(RunEvent, "run_error", None):
-                info["error"] = str(ev.content)
-    except Exception as e:
-        info["error"] = str(e)
-    finally:
-        print("Tools used:", info["tools"])
-        if path and os.path.exists(path):
-            os.remove(path)  # temporary file saaf
+def retryable_error(details):
+    """Only retry service failures that are likely to clear within one second."""
+    details = details.upper()
+    if re.search(r"RESOURCE_EXHAUSTED|\b429\b|RATE.LIMIT|QUOTA", details):
+        return False
+    return bool(re.search(r"UNAVAILABLE|BAD GATEWAY|CONNECTION RESET|\b50[234]\b", details))
+
+
+def stream_answer(message, media, status, info):
+    """Stream one Agno run and retry once if a transient failure precedes the answer."""
+    for attempt in range(2):
+        started = False
+        error = None
+        try:
+            events = agent.run(
+                message, user_id=user_id, session_id=st.session_state["session_id"],
+                stream=True, stream_events=True, **media,
+            )
+            for event in events:
+                if event.event == RunEvent.run_content:
+                    if isinstance(event.content, str) and event.content:
+                        if not started and looks_like_error(event.content):
+                            error = event.content
+                            continue
+                        if not started:
+                            status.empty()
+                            started = True
+                        yield event.content
+                elif event.event == RunEvent.tool_call_started:
+                    status.caption(TOOL_TEXT.get(event.tool.tool_name, "Working…"))
+                elif event.event == getattr(RunEvent, "run_completed", None):
+                    metrics = getattr(event, "metrics", None)
+                    if metrics is not None:
+                        print(f"Agno token usage | input={metrics.input_tokens} output={metrics.output_tokens}")
+                elif event.event == getattr(RunEvent, "run_error", None):
+                    error = str(event.content)
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+
+        if not error or started or attempt or not retryable_error(error):
+            info["error"] = error
+            return
+
+        status.caption("The service is busy. Retrying…")
+        sleep(1)
 
 
 # =====================================================================
@@ -698,12 +742,13 @@ def sign_out():
 def render_account():
     if logged_in:
         initials = "".join(word[0] for word in user_name.split()[:2]).upper()
-        st.html(
-            f'<div class="sidebar-profile"><span class="sidebar-avatar" aria-hidden="true">'
-            f'{escape(initials)}</span><strong>{escape(user_name)}</strong></div>'
-        )
-        st.button("Sign out", icon=":material/logout:", on_click=sign_out,
-                  key="btn_signout", type="tertiary")
+        with st.container(key="sidebar_account_row", gap=None):
+            st.html(
+                f'<div class="sidebar-profile"><span class="sidebar-avatar" aria-hidden="true">'
+                f'{escape(initials)}</span><strong title="{escape(user_name)}">{escape(user_name)}</strong></div>'
+            )
+            st.button("Sign out", icon=":material/logout:", on_click=sign_out,
+                      key="btn_signout", type="tertiary")
     else:
         st.button("Sign in with Google", icon=":material/login:", on_click=st.login,
                   key="btn_signin", width="stretch")
@@ -778,6 +823,21 @@ def close_drawing_review():
     st.session_state["show_drawing_review"] = False
 
 
+def request_retry():
+    failed = st.session_state.get("failed_request")
+    if failed and failed["session_id"] == st.session_state["session_id"]:
+        st.session_state["retry_requested"] = True
+
+
+retry = None
+if st.session_state.pop("retry_requested", False):
+    failed = st.session_state.get("failed_request")
+    messages = st.session_state["messages"]
+    if (failed and failed["session_id"] == st.session_state["session_id"]
+            and messages and messages[-1].get("is_error")):
+        retry = failed["question"]
+        messages.pop()
+
 pending = st.session_state.pop("pending_question", None)
 review_submission = None
 welcome = st.empty()
@@ -814,7 +874,26 @@ if not st.session_state["messages"] and not pending:
                     type=FILE_TYPES,
                     key=f"review_drawing_{nonce}",
                 )
-                if drawing and not drawing.name.lower().endswith(".pdf"):
+                selected_pages = []
+                drawing_valid = drawing is not None
+                if drawing and drawing.name.lower().endswith(".pdf"):
+                    try:
+                        total_pages = pdf_page_count(drawing.getvalue())
+                        if total_pages < 1:
+                            raise ValueError("PDF contains no pages.")
+                    except (ValueError, RuntimeError):
+                        drawing_valid = False
+                        st.error("This PDF could not be opened. Upload an unlocked, readable PDF.")
+                    else:
+                        if total_pages > 1:
+                            selected_pages = st.multiselect(
+                                "Pages to review",
+                                range(1, total_pages + 1),
+                                key=f"review_pages_{nonce}_{drawing.file_id}",
+                                placeholder=f"All {total_pages} pages",
+                                help="Leave empty for a full review, or select the relevant sheets.",
+                            )
+                elif drawing:
                     st.image(drawing.getvalue(), width=240)
                 review_note = st.text_input(
                     "Review instructions (optional)",
@@ -824,10 +903,18 @@ if not st.session_state["messages"] and not pending:
                 if st.button(
                     "Run compliance pre-check",
                     type="primary",
-                    disabled=drawing is None,
+                    disabled=not drawing_valid,
                     key=f"review_run_{nonce}",
                 ):
-                    review_submission = (review_note.strip(), drawing)
+                    try:
+                        review_file = (
+                            select_pdf_pages(drawing.name, drawing.getvalue(), selected_pages)
+                            if selected_pages else drawing
+                        )
+                    except (ValueError, RuntimeError):
+                        st.error("The selected pages could not be copied. Select the sheets again or review the complete PDF.")
+                    else:
+                        review_submission = (review_note.strip(), review_file)
         else:
             with st.container(key="example_actions"):
                 st.caption("Try a question")
@@ -858,40 +945,45 @@ def chat_title(message):
     return " ".join(message["content"].split())[:40] or "Chat"
 
 
-def handle_question(text, upload):
+def handle_question(text, upload, *, retrying=False):
     """Naya sawal: user ka message dikhao -> agent chalao -> jawab dikhao aur save karo."""
     messages = st.session_state["messages"]
 
-    # 1) User ka message
-    user_msg = {
-        "role": "user",
-        "content": text or "(attached a file)",
-        "images": [],
-        "file_name": upload.name if upload else None,
-    }
-    if upload is not None and not upload.name.lower().endswith(".pdf"):
-        user_msg["images"] = [upload.getvalue()]
-    messages.append(user_msg)
-    if not logged_in:
-        chats = st.session_state["guest_chats"]
-        session_id = st.session_state["session_id"]
-        chat = chats.pop(session_id, None)
-        chats[session_id] = chat or {"name": chat_title(user_msg), "messages": messages}
-    index = len(messages) - 1
-    with st.container(key=f"user_message_{index}"):
-        with st.chat_message("user", avatar=":material/person:"):
-            render_message(index, user_msg)
+    st.session_state.pop("failed_request", None)
+
+    if not retrying:
+        # 1) User ka message
+        user_msg = {
+            "role": "user",
+            "content": text or "(attached a file)",
+            "images": [],
+            "file_name": upload.name if upload else None,
+        }
+        if isinstance(upload, SelectedPdf) and len(upload.pages) < upload.total_pages:
+            user_msg["file_name"] += f" ({len(upload.pages)} of {upload.total_pages} pages)"
+        if upload is not None and not upload.name.lower().endswith(".pdf"):
+            user_msg["images"] = [upload.getvalue()]
+        messages.append(user_msg)
+        if not logged_in:
+            chats = st.session_state["guest_chats"]
+            session_id = st.session_state["session_id"]
+            chat = chats.pop(session_id, None)
+            chats[session_id] = chat or {"name": chat_title(user_msg), "messages": messages}
+        index = len(messages) - 1
+        with st.container(key=f"user_message_{index}"):
+            with st.chat_message("user", avatar=":material/person:"):
+                render_message(index, user_msg)
 
     # 2) Agent ka jawab (streaming)
     with st.chat_message("assistant", avatar=":material/domain:"):
         status = st.empty()
         status.caption("Reading the drawing…" if upload else "Preparing an answer…")
-        info = {"tools": [], "error": None}
+        info = {"error": None}
 
-        message, media, path = prepare(text, upload)
+        message, media = prepare(text, upload)
         answer_slot = st.empty()
         with answer_slot.container():
-            answer = st.write_stream(stream_answer(message, media, path, status, info))
+            answer = st.write_stream(stream_answer(message, media, status, info))
         status.empty()
 
         # 3) Error ya khali jawab: screen par error dikhao aur state mein bhi rakho
@@ -903,10 +995,11 @@ def handle_question(text, upload):
         if problem:
             answer_slot.empty()
             messages.append({"role": "assistant", "content": problem, "is_error": True})
-            st.error(problem)
-            if not logged_in:
-                st.rerun()
-            return
+            st.session_state["failed_request"] = {
+                "session_id": st.session_state["session_id"],
+                "question": (text, upload),
+            }
+            st.rerun()
 
         # 4) Theek jawab: save karo, report ko saaf shakal do, download buttons dikhao
         messages.append({"role": "assistant", "content": answer})
@@ -941,7 +1034,9 @@ def handle_question(text, upload):
 
 # ---------- kaun sa sawal aaya? ----------
 question = None  # (text, upload)
-if pending:
+if retry is not None:
+    question = retry
+elif pending:
     question = (pending, None)
 elif review_submission:
     question = review_submission
@@ -954,4 +1049,4 @@ elif prompt:
 if question and (question[0] or question[1] is not None):
     welcome.empty()
     reset_review_form()
-    handle_question(*question)
+    handle_question(*question, retrying=retry is not None)

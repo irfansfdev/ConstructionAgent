@@ -1,5 +1,4 @@
 agno
-docling
 ollama
 chromadb
 google-genai
@@ -8,3 +7,4 @@ streamlit[auth]
 markdown
 sqlalchemy
 reportlab>=4.2
+pypdfium2
