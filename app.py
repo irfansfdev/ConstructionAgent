@@ -1,5 +1,5 @@
 """
-Karachi Construction Regulations Assistant (KBTPR 2002)
+BuildCheck England
 
 Is file ka kaam sirf screen (UI) banana hai. Asli AI kaam `src/agent.py` ka agent karta hai.
 
@@ -28,13 +28,15 @@ from agno.media import File, Image
 
 from src.agent import agent as signed_in_agent
 from src.agent import create_agent
+from src.config import APP_NAME
+from src.knowledge import index_ready
 from src.drawing_pdf import SelectedPdf, pdf_page_count, select_pdf_pages
 
 # =====================================================================
 # 1. SETTINGS
 # =====================================================================
 st.set_page_config(
-    page_title="Karachi Construction Regulations Assistant",
+    page_title=APP_NAME,
     page_icon="🏗️",
     layout="wide",
 )
@@ -60,15 +62,9 @@ DRAWING_MIME_TYPES = {
 }
 FILE_TYPES = tuple(suffix[1:] for suffix in DRAWING_MIME_TYPES)
 EXAMPLES = (
-    (
-        "Setbacks",
-        "200 sq yd residential plot par front, side aur rear open space kitna chahiye?",
-    ),
-    ("Floor limits", "Mere 120 gaz plot par maximum kitni manzil bana sakte hain?"),
-    (
-        "Height restrictions",
-        "What is the height limit near the Quaid-e-Azam Mausoleum?",
-    ),
+    ("Before building", "What approvals and documents should I check before building a new house in England?"),
+    ("Planning vs building control", "What is the difference between planning permission and building regulations approval in England?"),
+    ("Review evidence", "What plans, sections and specifications should I prepare for a home extension pre-check?"),
 )
 
 # Report parsing
@@ -81,7 +77,7 @@ RESULT_STYLES = {
     "NOT COMPLIANT": ("Not compliant", "fail"),
     "INCOMPLETE": ("Incomplete", "incomplete"),
 }
-CHECK_ICONS = {"PASS": "✅ PASS", "FAIL": "❌ FAIL", "CANNOT CHECK": "⚠️ CANNOT CHECK"}
+CHECK_ICONS = {"PASS": "✅ PASS", "FAIL": "❌ FAIL", "CANNOT CHECK": "⚠️ CANNOT CHECK", "NOT APPLICABLE": "Not applicable"}
 
 # Rang: (light, dark)
 COLORS = {
@@ -101,7 +97,7 @@ def theme_css(dark):
     tokens = "".join(
         f"--ui-{name}:{pair[1 if dark else 0]};" for name, pair in COLORS.items()
     )
-    return "<style>.stApp {" + tokens + "}" + """
+    return "<style>:root, .stApp {" + tokens + "}" + """
     /* CSS wale element ki khali jagah chhupao */
     [data-testid="stElementContainer"]:has(style) {display: none;}
 
@@ -230,31 +226,6 @@ def theme_css(dark):
     [class*="st-key-active_chat_"] button {background: var(--ui-tint) !important;}
     [class*="st-key-active_chat_"] button p {font-weight: 650; color: var(--ui-accent);}
 
-    [class*="st-key-report_content_"] {
-        margin-left: -1rem; width: calc(100% + 1rem);
-    }
-
-    [class*="st-key-report_export_"] {
-        max-width: min(100%, 26rem);
-    }
-    [class*="st-key-report_export_"] [data-testid="stExpander"] details {
-        background: transparent; border: 0; overflow: visible;
-    }
-    [class*="st-key-report_export_"] [data-testid="stExpander"] summary {
-        width: fit-content; min-height: 2.5rem; padding: .4rem .8rem;
-        color: var(--ui-ink); background: var(--ui-surface);
-        border: 1px solid var(--ui-line); border-radius: .65rem;
-    }
-    [class*="st-key-report_export_"] [data-testid="stExpander"] summary:hover {
-        background: var(--ui-tint); border-color: var(--ui-accent);
-    }
-    [class*="st-key-report_export_"] [data-testid="stExpander"] details[open] > :not(summary) {
-        margin-top: .35rem; padding: .85rem;
-        color: var(--ui-ink); background: var(--ui-surface);
-        border: 1px solid var(--ui-line); border-radius: .75rem;
-        box-shadow: 0 .45rem 1.25rem rgb(0 0 0 / 12%);
-    }
-
     .st-key-page_header {
         padding-bottom: .8rem; border-bottom: 1px solid var(--ui-line);
     }
@@ -310,7 +281,66 @@ def theme_css(dark):
     [data-testid="stChatMessage"] th {background: var(--ui-tint);}
 
     /* ---------- compliance report ---------- */
-    .report-result {margin: 0 0 .8rem;}
+    [data-testid="stChatMessage"]:has(.report-result) {
+        --report-card-padding: 1rem;
+        display: block; position: relative; padding: var(--report-card-padding);
+    }
+    [data-testid="stChatMessage"]:has(.report-result) > [data-testid="stChatMessageAvatarCustom"] {
+        position: absolute; inset-block-start: var(--report-card-padding);
+        inset-inline-start: var(--report-card-padding); width: 2rem; height: 2rem;
+    }
+    [data-testid="stChatMessage"] .report-badge {
+        margin-inline-start: 2.6rem; margin-block: .125rem;
+    }
+    [data-testid="stDialog"]:has(:is(.st-key-report_details, .st-key-report_export)) {
+        align-items: center; padding-block: .75rem;
+    }
+    [data-testid="stDialog"] > div:has(:is(.st-key-report_details, .st-key-report_export)),
+    [role="dialog"]:has(:is(.st-key-report_details, .st-key-report_export)) {
+        background: var(--ui-surface); color: var(--ui-ink);
+    }
+    [role="dialog"]:has(:is(.st-key-report_details, .st-key-report_export)) :is([slot="title"], [aria-label="Close"]) {
+        color: var(--ui-ink);
+    }
+    .st-key-report_details {
+        max-height: 68dvh; min-width: 0; overflow-y: auto;
+        overscroll-behavior: contain; scrollbar-color: var(--ui-line) transparent;
+        scrollbar-gutter: stable both-edges;
+    }
+    .st-key-report_details [data-testid="stMarkdownContainer"] {
+        color: var(--ui-ink); overflow-x: auto; overflow-wrap: anywhere;
+    }
+    .st-key-report_details :is(h3, h4, h5) {
+        color: var(--ui-ink); margin: 0 0 .35rem; padding: 0; line-height: 1.3;
+    }
+    .st-key-report_details table {
+        width: 100%; border-collapse: collapse; font-size: .9rem;
+    }
+    .st-key-report_details :is(th, td) {
+        color: var(--ui-ink); border: 1px solid var(--ui-line);
+        padding: .45rem .6rem; vertical-align: top;
+    }
+    .st-key-report_details th {background: var(--ui-tint);}
+    .st-key-report_details [data-testid="stMarkdownContainer"] a {color: var(--ui-accent);}
+    .st-key-report_export [data-testid="stCaptionContainer"] p {color: var(--ui-muted);}
+    :is(.st-key-report_details, .st-key-report_export) button {color: var(--ui-ink);}
+    :is(.st-key-report_details, .st-key-report_export) button[data-testid*="stBaseButton-secondary"],
+    .st-key-report_evidence :is(details, summary, [data-testid="stExpanderDetails"]) {
+        background: var(--ui-surface); color: var(--ui-ink); border-color: var(--ui-line);
+    }
+    .st-key-report_evidence summary:hover {background: var(--ui-tint);}
+    .st-key-report_details :is(summary, button):focus-visible {
+        outline: 2px solid var(--ui-accent); outline-offset: -2px;
+    }
+    [class*="st-key-report_request_"] [data-testid="stMarkdownContainer"] {
+        box-sizing: border-box; padding: .65rem .85rem;
+        border-radius: .65rem; border: 1px solid var(--ui-line);
+        background: var(--ui-tint); color: var(--ui-ink);
+    }
+    [class*="st-key-report_request_"] p:first-child {margin-top: 0;}
+    [class*="st-key-report_request_"] p:last-child {margin-bottom: 0;}
+    [data-testid="stChatMessage"]:has(.report-result) [data-testid="stButton"],
+    .st-key-report_details [data-testid="stButton"] {margin-top: .65rem;}
     .report-badge {
         display: inline-block; border-radius: 99px; padding: .2rem .65rem;
         font-size: .8rem; font-weight: 700; line-height: 1.5;
@@ -324,6 +354,7 @@ def theme_css(dark):
     @media (max-width: 640px) {
         .block-container {padding: 3rem 1rem 1rem;}
         [data-testid="stChatMessage"] {padding: .7rem; gap: .5rem;}
+        [data-testid="stChatMessage"]:has(.report-result) {--report-card-padding: .7rem;}
         .st-key-example_actions [data-testid="stHorizontalBlock"] {flex-direction: column; gap: .45rem;}
         .st-key-example_actions [data-testid="stColumn"] {
             width: 100% !important; flex: 1 1 auto !important; min-width: 0;
@@ -398,7 +429,7 @@ def to_html(report_text):
     note = "Pre-check only. Not a replacement for a licensed engineer or the authority's approval."
     return (
         f"<!DOCTYPE html><html><head><meta charset='utf-8'><title>Compliance report</title>"
-        f"<style>{css}</style></head><body><h1>Compliance report (KBTPR 2002)</h1>"
+        f"<style>{css}</style></head><body><h1>BuildCheck England | Drawing Pre-check</h1>"
         f"<p><small>Date: {today}</small></p>{body}<p><small>{note}</small></p></body></html>"
     )
 
@@ -465,6 +496,7 @@ def reset_review_form():
 
 
 def load_chat(session_id):
+    close_report_dialog()
     """Restore the conversation from the current tab or the account database."""
     if not logged_in:
         st.session_state["messages"] = st.session_state["guest_chats"][session_id]["messages"]
@@ -492,6 +524,9 @@ def load_chat(session_id):
                 }
             )
         else:
+            user_message = next((msg for msg in reversed(messages) if msg["role"] == "user"), None)
+            if user_message and not drawing_report_turn(user_message["content"], bool(user_message.get("file_name")), messages):
+                content = plain_question_answer(content)
             messages.append({"role": "assistant", "content": content})
     st.session_state["messages"] = messages
     st.session_state["session_id"] = session_id
@@ -499,6 +534,7 @@ def load_chat(session_id):
 
 
 def new_chat():
+    close_report_dialog()
     st.session_state.pop("failed_request", None)
     st.session_state["messages"] = []
     st.session_state["session_id"] = str(uuid.uuid4())
@@ -547,10 +583,42 @@ def split_report(content):
     return match[1].upper(), (match[2] or "").strip(), sections, intro, notes
 
 
+def guard_report_summary(content):
+    """A green overall status requires recorded evidence and no unresolved checks."""
+    report = split_report(content)
+    if not report or report[0] != "COMPLIANT":
+        return content
+    _, _, sections, _, _ = report
+    evidence_rows = sum(line.lstrip().startswith("|") for line in sections.get(2, "").splitlines())
+    rows = [line.strip() for line in sections.get(3, "").splitlines() if line.lstrip().startswith("|")]
+    statuses = {
+        re.sub(r"[^A-Z ]", "", cell.upper()).strip()
+        for line in rows[2:] for cell in line.strip("|").split("|")
+    }
+    unresolved = sections.get(5, "")
+    clear_section = re.fullmatch(r"(?is)\s*(?:[-*]\s*)?(?:none|not applicable|n/a)[.!]?\s*", unresolved)
+    incomplete = (
+        evidence_rows < 3 or "PASS" not in statuses or bool({"FAIL", "CANNOT CHECK"} & statuses)
+        or not clear_section
+    )
+    if not incomplete:
+        return content
+
+    headings = list(REPORT_HEADING.finditer(content))
+    first = next(h for h in headings if "overall result" in h[1].lower())
+    next_section = next((h for h in headings if h.start() > first.start()), None)
+    end = next_section.start() if next_section else len(content)
+    return (
+        content[:first.start()] + "## 1. Overall result\n"
+        "INCOMPLETE - The drawing review has outstanding checks or insufficient recorded evidence.\n\n"
+        + content[end:]
+    )
+
+
 def mark_results(table_md):
     """PASS / FAIL / CANNOT CHECK ke saath icon lagata hai (sirf screen ke liye)."""
     return re.sub(
-        r"\|\s*(PASS|FAIL|CANNOT CHECK)\s*(?=\|)",
+        r"\|\s*(PASS|FAIL|CANNOT CHECK|NOT APPLICABLE)\s*(?=\|)",
         lambda m: "| " + CHECK_ICONS[m[1]] + " ",
         table_md,
     )
@@ -561,28 +629,35 @@ def has_content(text):
 
 
 # ---------- screen par message dikhana ----------
-def render_downloads(index, content):
-    with st.container(key=f"report_export_{index}"):
-        with st.expander("Export report", icon=":material/download:"):
-            st.download_button(
-                "Printable HTML",
-                to_html(content),
-                file_name="report.html",
-                mime="text/html",
-                key=f"html_{index}",
-                on_click="ignore",
-                width="stretch",
-            )
-            st.download_button(
-                "Markdown",
-                content,
-                file_name="report.md",
-                mime="text/markdown",
-                key=f"md_{index}",
-                on_click="ignore",
-                width="stretch",
-            )
-            st.caption("Open the HTML file and choose Print to save it as a PDF.")
+def close_report_dialog():
+    st.session_state.pop("open_report", None)
+
+
+@st.dialog("Export report", width="small", on_dismiss=close_report_dialog)
+def show_export_dialog(index, content):
+    with st.container(key="report_export", gap="small"):
+        st.download_button(
+            "Printable HTML",
+            to_html(content),
+            file_name="report.html",
+            mime="text/html",
+            key=f"html_{index}",
+            on_click="ignore",
+            width="stretch",
+        )
+        st.download_button(
+            "Markdown",
+            content,
+            file_name="report.md",
+            mime="text/markdown",
+            key=f"md_{index}",
+            on_click="ignore",
+            width="stretch",
+        )
+        st.caption("Open the HTML file and choose Print to save it as a PDF.")
+        if st.button("Back to report", icon=":material/arrow_back:", key=f"back_to_report_{index}"):
+            st.session_state["open_report"] = (st.session_state["session_id"], index, "report")
+            st.rerun()
 
 
 def split_report_notes(notes):
@@ -597,37 +672,105 @@ def split_report_notes(notes):
     return notes, ""
 
 
-def render_report(report):
-    """Report ko saaf shakal mein dikhata hai: badge, violations, check table, baqi tafseel expander mein."""
-    result, reason, sections, intro, notes = report
-    if intro:
-        st.markdown(intro)
+def report_markdown(text):
+    """Remove standalone dividers because the report UI handles section spacing."""
+    return re.sub(r"(?m)^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$", "", text).strip()
 
+
+def render_report_result(result, reason):
     label, style = RESULT_STYLES[result]
     summary = f'<span class="report-badge {style}">{label}</span>'
     if reason:
         summary += f"<p>{escape(reason)}</p>"
     st.html(f'<div class="report-result">{summary}</div>')
-    if notes:
-        st.markdown(notes)
 
-    for number, title in ((4, "Violations"), (5, "Could not be checked")):
-        if has_content(sections.get(number)):
-            st.markdown(f"#### {title}\n\n{sections[number]}")
 
-    if has_content(sections.get(3)):
-        st.markdown("#### Compliance checks")
-        st.markdown(mark_results(sections[3]))
+def render_report_request(request, key):
+    with st.container(key=f"report_request_{key}"):
+        st.markdown(request)
 
-    report_notes, measurement_request = split_report_notes(sections.get(6, ""))
-    extra = (("Values read from the drawing", sections.get(2, "")), ("Notes", report_notes))
-    if any(has_content(content) for _, content in extra):
-        with st.expander("Values read from the drawing and notes"):
-            for title, content in extra:
-                if has_content(content):
-                    st.markdown(f"#### {title}\n\n{content}")
-    if measurement_request:
-        st.info(measurement_request)
+
+@st.dialog("Drawing report", width="large", on_dismiss=close_report_dialog)
+def show_report_dialog(index, report):
+    result, reason, sections, intro, notes = report
+    sections = {number: report_markdown(text) for number, text in sections.items()}
+    report_notes, request = split_report_notes(sections.get(6, ""))
+
+    with st.container(key="report_details", gap="small"):
+        render_report_result(result, reason)
+        for text in (intro, notes):
+            if text := report_markdown(text):
+                st.markdown(text)
+
+        for number, title in ((4, "Violations"), (5, "Could not be checked"), (3, "Compliance checks")):
+            section = sections.get(number, "")
+            if has_content(section):
+                st.markdown(f"#### {title}\n\n{mark_results(section) if number == 3 else section}")
+
+        extra = (("Values read from the drawing", sections.get(2, "")), ("Notes", report_notes))
+        if any(has_content(text) for _, text in extra):
+            with st.container(key="report_evidence"):
+                with st.expander("Values read from the drawing and notes"):
+                    for title, text in extra:
+                        if has_content(text):
+                            st.markdown(f"#### {title}\n\n{text}")
+        if request:
+            render_report_request(request, "dialog")
+        if st.button("Export report", icon=":material/download:", key=f"export_report_{index}"):
+            st.session_state["open_report"] = (st.session_state["session_id"], index, "export")
+            st.rerun()
+
+
+def render_report(index, content, report):
+    result, reason, sections, _, _ = report
+    render_report_result(result, reason)
+    _, request = split_report_notes(report_markdown(sections.get(6, "")))
+    if request:
+        render_report_request(request, index)
+    report_id = (st.session_state["session_id"], index)
+    if st.button("View report", icon=":material/description:", key=f"view_report_{index}"):
+        st.session_state["open_report"] = (*report_id, "report")
+
+    active_report = st.session_state.get("open_report")
+    if active_report == (*report_id, "report"):
+        show_report_dialog(index, report)
+    elif active_report == (*report_id, "export"):
+        show_export_dialog(index, content)
+
+
+def drawing_report_turn(text, has_attachment, messages):
+    if has_attachment:
+        return True
+    if not any(message.get("file_name") for message in messages):
+        return False
+    if not any(message["role"] == "assistant" and split_report(message["content"]) for message in messages):
+        return False
+    text = text.strip()
+    if re.fullmatch(r"(?:please\s+)?(?:final|updated|complete|pura|poora)\s+report[.!]?", text, re.I):
+        return True
+    if "?" in text or re.search(r"\b(?:what|how|which|why|kya|kiya|kitn\w*|allowed|limit)\b", text, re.I):
+        return False
+    if re.search(
+        r"\b(?:no|without)\s+(?:(?:new|proposed|internal|external)\s+)?(?:staircases?|stairs|steps)\b"
+        r"|\b(?:staircases?|stairs|steps)\s+(?:nahi|nahin|nhi)\b"
+        r"|\bsingle[- ]storey\b", text, re.I,
+    ):
+        return True
+    return bool(re.search(r"\d", text) and re.search(
+        r"^\d|\b(?:area|width|depth|height|ground|floor|storeys?|setback|front|rear|stair|rise|going)\b",
+        text, re.I,
+    ))
+
+
+def plain_question_answer(content):
+    """Keep a model-generated report from becoming the answer to an ordinary question."""
+    report = split_report(content)
+    if report is None:
+        return content
+    _, reason, sections, intro, _ = report
+    notes, _ = split_report_notes(sections.get(6, ""))
+    checklist = re.search(r"(?im)^.*(?:pre-start checklist|pre-construction checklist).*\n([\s\S]+)", notes)
+    return (checklist[1].strip() if checklist else intro.strip()) or reason or "The reference did not establish a direct answer."
 
 
 def render_message(index, msg):
@@ -643,18 +786,10 @@ def render_message(index, msg):
     for img in msg.get("images", []):
         st.image(img, width=360)
 
-    content = msg["content"]
+    content = guard_report_summary(msg["content"]) if msg["role"] == "assistant" else msg["content"]
     report = split_report(content) if msg["role"] == "assistant" else None
-    has_report_content = report or (
-        msg["role"] == "assistant" and "Overall result" in content
-    )
-    if has_report_content:
-        with st.container(key=f"report_content_{index}"):
-            if report:
-                render_report(report)
-            else:
-                st.markdown(content)
-            render_downloads(index, content)
+    if report:
+        render_report(index, content, report)
     else:
         st.markdown(content)
 
@@ -685,22 +820,23 @@ def prepare(text, upload):
 
 
 def retryable_error(details):
-    """Only retry service failures that are likely to clear within one second."""
+    """Retry temporary service failures without repeating quota errors."""
     details = details.upper()
     if re.search(r"RESOURCE_EXHAUSTED|\b429\b|RATE.LIMIT|QUOTA", details):
         return False
-    return bool(re.search(r"UNAVAILABLE|BAD GATEWAY|CONNECTION RESET|\b50[234]\b", details))
+    return bool(re.search(r"UNAVAILABLE|HIGH DEMAND|BAD GATEWAY|CONNECTION RESET|\b50[234]\b", details))
 
 
-def stream_answer(message, media, status, info):
-    """Stream one Agno run and retry once if a transient failure precedes the answer."""
-    for attempt in range(2):
+def stream_answer(message, media, status, info, *, drawing_review=False):
+    """Retry temporary service failures before any answer content arrives."""
+    backoff = (2, 4)
+    for attempt in range(len(backoff) + 1):
         started = False
         error = None
         try:
             events = agent.run(
                 message, user_id=user_id, session_id=st.session_state["session_id"],
-                stream=True, stream_events=True, **media,
+                stream=True, stream_events=True, dependencies={"drawing_review": drawing_review}, **media,
             )
             for event in events:
                 if event.event == RunEvent.run_content:
@@ -709,7 +845,7 @@ def stream_answer(message, media, status, info):
                             error = event.content
                             continue
                         if not started:
-                            status.empty()
+                            status.caption("Preparing the report…" if drawing_review else "Preparing an answer…")
                             started = True
                         yield event.content
                 elif event.event == RunEvent.tool_call_started:
@@ -723,12 +859,13 @@ def stream_answer(message, media, status, info):
         except Exception as exc:
             error = str(exc) or type(exc).__name__
 
-        if not error or started or attempt or not retryable_error(error):
+        if not error or started or attempt == len(backoff) or not retryable_error(error):
             info["error"] = error
             return
 
-        status.caption("The service is busy. Retrying…")
-        sleep(1)
+        delay = backoff[attempt]
+        status.caption(f"The service is busy. Retrying in {delay}s ({attempt + 1}/{len(backoff)})…")
+        sleep(delay)
 
 
 # =====================================================================
@@ -758,7 +895,7 @@ with st.sidebar, st.container(key="sidebar_workspace", gap=None):
     with st.container(key="sidebar_header", gap=None):
         st.html(
             '<div class="side-brand"><span class="side-symbol" aria-hidden="true">&#9638;</span>'
-            '<div><strong>Karachi Building Desk</strong><small>KBTPR 2002</small></div></div>'
+            '<div><strong>BuildCheck England</strong><small>Planning &amp; building regulations</small></div></div>'
         )
     with st.container(key="sidebar_scroll", gap="small"):
         if st.button(
@@ -791,11 +928,10 @@ with st.sidebar, st.container(key="sidebar_workspace", gap=None):
 
         st.toggle("Dark mode", key="dark_mode")
         with st.expander("About this tool"):
-            st.write("Source: KBTPR 2002 (web copy, last updated 2014).")
+            st.write("Source: England Building Regulations Reference, 15 December 2026.")
             st.warning(
-                "This is a pre-check, not a replacement for a licensed engineer or the authority's approval. "
-                "The regulation text does not include recent amendments and some parts are incomplete. "
-                "AI answers can be wrong: verify important numbers."
+                "This pre-check covers England. Confirm consents with the relevant authority "
+                "and verify technical details with your project professionals."
             )
 
     if auth_on:
@@ -807,7 +943,11 @@ with st.sidebar, st.container(key="sidebar_workspace", gap=None):
 # 6. MAIN CHAT
 # =====================================================================
 with st.container(key="page_header"):
-    st.html('<div class="workspace-label">Karachi Building Desk ? KBTPR 2002</div>')
+    st.html('<div class="workspace-label">BuildCheck England &middot; Building design pre-check</div>')
+
+
+if not index_ready():
+    st.warning("The England reference is still unavailable. Build the local index with python -m src.knowledge.")
 
 
 def ask_example(question):
@@ -849,8 +989,8 @@ if not st.session_state["messages"] and not pending:
     with welcome.container():
         if not drawing_mode:
             st.html(
-                '<header class="page-heading"><h1>What are you planning to build?</h1>'
-                "<p>Ask about building rules in Karachi or upload a drawing for a pre-check.</p></header>"
+                '<header class="page-heading"><h1>Plan your build in England</h1>'
+                "<p>Check what you need before building, or upload a plan for a source-based review in England.</p></header>"
             )
         with st.container(key="start_actions"):
             if drawing_mode:
@@ -903,7 +1043,7 @@ if not st.session_state["messages"] and not pending:
                 if st.button(
                     "Run compliance pre-check",
                     type="primary",
-                    disabled=not drawing_valid,
+                    disabled=not drawing_valid or not index_ready(),
                     key=f"review_run_{nonce}",
                 ):
                     try:
@@ -922,6 +1062,7 @@ if not st.session_state["messages"] and not pending:
                     col.button(
                         label,
                         width="stretch",
+                        disabled=not index_ready(),
                         on_click=ask_example,
                         args=(example,),
                         key=f"example_{label}",
@@ -935,7 +1076,8 @@ for i, msg in enumerate(st.session_state["messages"]):
             render_message(i, msg)
 
 prompt = st.chat_input(
-    "Ask a question or attach a PDF or image", accept_file=True, file_type=FILE_TYPES
+    "Ask about building in England or attach a drawing", accept_file=True, file_type=FILE_TYPES,
+    disabled=not index_ready(),
 )
 
 
@@ -981,9 +1123,13 @@ def handle_question(text, upload, *, retrying=False):
         info = {"error": None}
 
         message, media = prepare(text, upload)
+        drawing_review = drawing_report_turn(text, upload is not None, messages)
         answer_slot = st.empty()
-        with answer_slot.container():
-            answer = st.write_stream(stream_answer(message, media, status, info))
+        response = stream_answer(message, media, status, info, drawing_review=drawing_review)
+        # Wait for the full answer to identify reports before rendering any content in chat.
+        answer = "".join(response)
+        if not drawing_review:
+            answer = plain_question_answer(answer)
         status.empty()
 
         # 3) Error ya khali jawab: screen par error dikhao aur state mein bhi rakho
@@ -1002,18 +1148,16 @@ def handle_question(text, upload, *, retrying=False):
             st.rerun()
 
         # 4) Theek jawab: save karo, report ko saaf shakal do, download buttons dikhao
+        if drawing_review:
+            answer = guard_report_summary(answer)
         messages.append({"role": "assistant", "content": answer})
         index = len(messages) - 1
         report = split_report(answer)
         if report:
-            answer_slot.empty()
             with answer_slot.container():
-                with st.container(key=f"report_content_{index}"):
-                    render_report(report)
-                    render_downloads(index, answer)
-        elif "Overall result" in answer:
-            with st.container(key=f"report_content_{index}"):
-                render_downloads(index, answer)
+                render_report(index, answer, report)
+        else:
+            answer_slot.markdown(answer)
 
         if not logged_in:
             st.rerun()
@@ -1046,7 +1190,7 @@ elif prompt:
     files = getattr(prompt, "files", None) or []
     question = (text, files[0] if files else None)
 
-if question and (question[0] or question[1] is not None):
+if question and index_ready() and (question[0] or question[1] is not None):
     welcome.empty()
     reset_review_form()
     handle_question(*question, retrying=retry is not None)
