@@ -13,6 +13,7 @@ File ke hisse (upar se neeche):
 """
 
 import datetime
+import json
 import re
 from pathlib import Path
 from time import sleep
@@ -27,7 +28,7 @@ from agno.db.in_memory import InMemoryDb
 from agno.media import File, Image
 
 from src.agent import agent as signed_in_agent
-from src.agent import create_agent
+from src.agent import create_agent, is_roman_urdu
 from src.config import APP_NAME
 from src.knowledge import index_ready
 from src.drawing_pdf import SelectedPdf, pdf_page_count, select_pdf_pages
@@ -68,10 +69,29 @@ EXAMPLES = (
 )
 
 # Report parsing
-REPORT_HEADING = re.compile(r"^#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$", re.M)
-REPORT_RESULT = re.compile(
-    r"(NOT COMPLIANT|COMPLIANT|INCOMPLETE)(?:\s*[-–—:]\s*(.+))?", re.I
+REPORT_SECTIONS = (
+    "Overall result", "Values read from the drawing", "Compliance check",
+    "Violations", "Could not be checked", "Notes",
 )
+REPORT_HEADING = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+|"
+    r"(?=(?:\*\*|__)?[1-6]\.[ \t]+(?:Overall result|Values read from the drawing|"
+    r"Compliance checks?|Violations|Could not be checked|Notes)\b))"
+    r"(.+?)[ \t]*#*[ \t]*$",
+    re.I | re.M,
+)
+REPORT_RESULT = re.compile(
+    r"(NOT COMPLIANT|COMPLIANT|INCOMPLETE)"
+    r"(?:(?:[ \t]*[-–—:.][ \t]*|[ \t]+(?=for (?:the )?(?:stated|limited) ))(.*))?",
+    re.I,
+)
+REPORT_REQUEST = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*|__)?[ \t]*"
+    r"(?:please provide\s*:|to complete the check\b|barah[ -]e[ -]karam\b)",
+    re.I | re.M,
+)
+MISSING_REFERENCE = "No verified reference page"
+NO_UNRESOLVED_CHECKS = r"(?:none|not applicable|n/a)[.!]?"
 RESULT_STYLES = {
     "COMPLIANT": ("Compliant", "pass"),
     "NOT COMPLIANT": ("Not compliant", "fail"),
@@ -400,9 +420,10 @@ user_id, user_name, auth_on, logged_in = get_user()
 if logged_in:
     agent = signed_in_agent
 else:
-    if "guest_agent" not in st.session_state:
-        st.session_state["guest_agent"] = create_agent(InMemoryDb())
-    agent = st.session_state["guest_agent"]
+    agent = st.session_state.get("guest_agent")
+    if agent is None or not agent.pre_hooks:
+        agent = create_agent(agent.db if agent is not None else InMemoryDb())
+        st.session_state["guest_agent"] = agent
     st.session_state.setdefault("guest_chats", {})
 
 # Streamlit har click par poori file dobara chalata hai, isliye state yahan rakhte hain
@@ -550,13 +571,16 @@ def split_report(content):
     for h in REPORT_HEADING.finditer(content):
         text = h[1].replace("**", "").replace("__", "").strip()
         m = re.match(r"(?:([1-6])\.\s*)?(.*)", text)
-        number = (
-            int(m[1])
-            if m[1]
-            else (1 if text.lower().startswith("overall result") else None)
-        )
+        title = m[2].strip()
+        heading = title.lower().removesuffix(":")
+        if heading == "compliance checks":
+            heading = "compliance check"
+        number = int(m[1]) if m[1] else next((
+            i for i, name in enumerate(REPORT_SECTIONS, 1)
+            if heading == name.lower() or (i == 1 and heading.startswith("overall result:"))
+        ), None)
         if number:
-            marks.append((number, m[2].strip(), h.start(), h.end()))
+            marks.append((number, title, h.start(), h.end()))
 
     if (
         not marks
@@ -573,22 +597,67 @@ def split_report(content):
     # Result line: ya heading ke saath ("Overall result: NOT COMPLIANT - ...") ya uske neeche pehli line
     inline = re.sub(r"(?i)^overall result\s*:?\s*", "", marks[0][1]).strip()
     first, _, rest = sections[1].partition("\n")
-    candidate = inline or first.replace("**", "").replace("__", "").strip()
-    notes = sections[1] if inline else rest.strip()
+    candidate = inline or first.strip()
+    candidate = re.sub(r"^(?:\*\*|__)(.+?)(?:\*\*|__)", r"\1", candidate)
     match = REPORT_RESULT.fullmatch(candidate)
     if not match:
         return None
 
+    reason = (match[2] or "").strip()
+    notes = sections[1] if inline else rest.strip()
+    if not reason and notes and not REPORT_REQUEST.match(notes) and notes[0] not in "#|-":
+        reason = re.split(r"\n[ \t]*\n", notes, maxsplit=1)[0]
+        notes = notes[len(reason):].strip()
+        reason = " ".join(reason.split())
+
     intro = content[: marks[0][2]].strip()
-    return match[1].upper(), (match[2] or "").strip(), sections, intro, notes
+    return match[1].upper(), reason, sections, intro, notes
+
+
+def normalize_unresolved_table(content):
+    """Join separated and flattened missing-evidence rows into one Markdown table."""
+    headings = list(REPORT_HEADING.finditer(content))
+    for index, heading in enumerate(headings):
+        title = heading[1].replace("**", "").replace("__", "").strip()
+        if not re.fullmatch(r"(?:5\.\s*)?Could not be checked:?", title, re.I):
+            continue
+
+        start = heading.end()
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(content)
+        table = content[start:end]
+        cell = r"((?:\\\||[^|\r\n])*)"
+        row = rf"(?:^|(?<=\|))[ \t]*\\?\|{cell}\|{cell}\|"
+        rows = re.findall(row, table, re.M)
+        if len(rows) < 2 or any(not re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in rows[1]):
+            return content
+
+        formatted = "\n".join(f"| {item.strip()} | {reason.strip()} |" for item, reason in rows)
+        remaining = re.sub(row, "", table, flags=re.M).strip()
+        if remaining:
+            formatted += "\n\n" + remaining
+        return content[:start] + "\n\n" + formatted + "\n\n" + content[end:]
+    return content
 
 
 def guard_report_summary(content):
     """A green overall status requires recorded evidence and no unresolved checks."""
+    content = normalize_unresolved_table(content)
     report = split_report(content)
-    if not report or report[0] != "COMPLIANT":
+    if not report:
         return content
     _, _, sections, _, _ = report
+    checks = sections.get(3, "")
+    # Saved reports can still contain empty or dash-only source cells.
+    if checks:
+        labelled = re.sub(
+            r"(?im)^(\|[^\r\n]*\|[ \t]*\**(CANNOT CHECK|NOT APPLICABLE)\**[ \t]*\|"
+            r"[^|\r\n]*\|)[ \t]*[—–-]?[ \t]*\|[ \t]*$",
+            lambda m: f"{m[1]} {MISSING_REFERENCE if m[2].upper() == 'CANNOT CHECK' else 'Not applicable'} |",
+            checks,
+        )
+        content = content.replace(checks, labelled, 1)
+    if report[0] != "COMPLIANT":
+        return content
     evidence_rows = sum(line.lstrip().startswith("|") for line in sections.get(2, "").splitlines())
     rows = [line.strip() for line in sections.get(3, "").splitlines() if line.lstrip().startswith("|")]
     statuses = {
@@ -596,7 +665,17 @@ def guard_report_summary(content):
         for line in rows[2:] for cell in line.strip("|").split("|")
     }
     unresolved = sections.get(5, "")
-    clear_section = re.fullmatch(r"(?is)\s*(?:[-*]\s*)?(?:none|not applicable|n/a)[.!]?\s*", unresolved)
+    clear_section = bool(re.fullmatch(
+        rf"\s*(?:[-*]\s*)?{NO_UNRESOLVED_CHECKS}\s*", unresolved, re.I
+    ))
+    unresolved_lines = [line.strip() for line in unresolved.splitlines() if line.strip()]
+    if len(unresolved_lines) == 3 and all(line.startswith("|") for line in unresolved_lines):
+        clear_section = clear_section or bool(re.fullmatch(
+            rf"\|\s*{NO_UNRESOLVED_CHECKS}\s*\|\s*"
+            rf"(?:{NO_UNRESOLVED_CHECKS}|resolved(?: for the (?:stated |limited )+scope)?[.!]?)?\s*\|?",
+            unresolved_lines[-1].replace("**", "").replace("__", ""),
+            re.I,
+        ))
     incomplete = (
         evidence_rows < 3 or "PASS" not in statuses or bool({"FAIL", "CANNOT CHECK"} & statuses)
         or not clear_section
@@ -613,6 +692,89 @@ def guard_report_summary(content):
         "INCOMPLETE - The drawing review has outstanding checks or insufficient recorded evidence.\n\n"
         + content[end:]
     )
+
+
+def verify_report_sources(content, reference_pages, *, roman_urdu=False):
+    """Keep a verdict only if the report cites pages returned for this review."""
+    content = normalize_unresolved_table(content)
+    report = split_report(content)
+    if report is None or 3 not in report[2]:
+        return content
+
+    result, _, sections, intro, _ = report
+    reason = (
+        "BuildCheck is check ka regulation reference verify nahi kar saka."
+        if roman_urdu else "BuildCheck could not verify the regulation reference for this check."
+    )
+    missing_reference = "Tasdeeq shuda reference page nahi mila" if roman_urdu else MISSING_REFERENCE
+    lines = []
+    unresolved = []
+    violations = []
+    changed = False
+    for line in sections[3].splitlines():
+        cells = re.split(r"(?<!\\)\|", line.strip().removeprefix("|").removesuffix("|"))
+        if len(cells) != 6:
+            lines.append(line)
+            continue
+        check, _, actual, status, _, source = (cell.strip() for cell in cells)
+        page_references = re.findall(
+            r"\b(?:p|pp|pages?)\.?\s*(\d+(?:\s*(?:,|and|[-–])\s*\d+)*)", source, re.I
+        )
+        cited_pages = set(re.findall(r"\d+", " ".join(page_references)))
+        status = status.strip("*_").upper()
+        source_verified = bool(cited_pages and cited_pages <= reference_pages)
+        handrail_only = (
+            bool(re.search(r"\bguarding height\b", check, re.I))
+            and bool(re.search(r"\bhandrail\b", actual, re.I))
+            and not re.search(r"\b(?:guarding|balustrade|balustrading|barrier|parapet)\b", actual, re.I)
+        )
+        if status in {"PASS", "FAIL"} and (not source_verified or handrail_only):
+            row_reason = reason
+            if not source_verified:
+                cells[1] = " — "
+                cells[5] = f" {missing_reference} "
+            elif handrail_only:
+                row_reason = (
+                    "Drawing mein handrail ki height di hai. Guarding ki height verify karne ke liye section chahiye."
+                    if roman_urdu else "The drawing value is a handrail height. Provide the stair-flight guarding detail."
+                )
+            unresolved.append(f"| {check} | {row_reason} |")
+            cells[3:5] = [" CANNOT CHECK ", f" {row_reason} "]
+            line = "|" + "|".join(cells) + "|"
+            changed = True
+        elif status == "FAIL":
+            violations.append(f"- {check}")
+        elif not source_verified and (status == "CANNOT CHECK" or cited_pages):
+            if status == "CANNOT CHECK" and cited_pages:
+                cells[1] = " — "
+            if source != missing_reference:
+                cells[5] = f" {missing_reference} "
+                line = "|" + "|".join(cells) + "|"
+                changed = True
+        lines.append(line)
+
+    if not changed:
+        return content
+
+    sections[3] = "\n".join(lines)
+    previous = sections.get(5, "")
+    if unresolved:
+        existing_rows = [
+            line for line in previous.splitlines()[2:]
+            if line.lstrip().startswith("|")
+            and not re.match(rf"\s*\|\s*{NO_UNRESOLVED_CHECKS}\s*\|", line, re.I)
+        ] if previous.lstrip().startswith("|") else []
+        prose = "\n".join(line for line in previous.splitlines() if not line.lstrip().startswith("|")).strip()
+        sections[4] = "\n".join(violations) or "None."
+        sections[5] = "\n".join(["| Item | Reason |", "| --- | --- |", *existing_rows, *unresolved])
+        if prose and not re.fullmatch(NO_UNRESOLVED_CHECKS, prose, re.I):
+            sections[5] += "\n\n" + prose
+        if result == "COMPLIANT" or (result == "NOT COMPLIANT" and not violations):
+            sections[1] = f"INCOMPLETE - {reason}"
+    report_text = [
+        f"## {i}. {title}\n\n{sections.get(i, '')}" for i, title in enumerate(REPORT_SECTIONS, 1)
+    ]
+    return "\n\n".join(filter(None, [intro, *report_text]))
 
 
 def mark_results(table_md):
@@ -635,6 +797,10 @@ def close_report_dialog():
 
 @st.dialog("Export report", width="small", on_dismiss=close_report_dialog)
 def show_export_dialog(index, content):
+    content = REPORT_HEADING.sub(
+        lambda heading: heading[0] if heading[0].lstrip().startswith("#") else f"## {heading[1]}",
+        content,
+    )
     with st.container(key="report_export", gap="small"):
         st.download_button(
             "Printable HTML",
@@ -662,12 +828,12 @@ def show_export_dialog(index, content):
 
 def split_report_notes(notes):
     """Pull the measurement request out of the notes so it stays visible."""
+    if match := REPORT_REQUEST.search(notes):
+        return notes[:match.start()].strip(), notes[match.start():].strip()
+
     before, _, last_line = notes.strip().rpartition("\n")
     line = last_line.strip().lstrip("*_").strip()
-    request_prefixes = ("please provide:", "to complete the check")
-    if line.lower().startswith(request_prefixes) or (
-        line.endswith("?") and not line.startswith(("-", "|"))
-    ):
+    if line.endswith("?") and not line.startswith(("-", "|")):
         return before.strip(), last_line.strip()
     return notes, ""
 
@@ -697,6 +863,7 @@ def show_report_dialog(index, report):
     report_notes, request = split_report_notes(sections.get(6, ""))
 
     with st.container(key="report_details", gap="small"):
+        st.caption("Regulations · England")
         render_report_result(result, reason)
         for text in (intro, notes):
             if text := report_markdown(text):
@@ -722,20 +889,30 @@ def show_report_dialog(index, report):
 
 
 def render_report(index, content, report):
-    result, reason, sections, _, _ = report
+    result, reason, sections, intro, _ = report
+    if not reason:
+        reason = intro or {
+            "COMPLIANT": "The reviewed checks meet the cited requirements.",
+            "NOT COMPLIANT": "The review identified at least one check that failed.",
+            "INCOMPLETE": "The review has checks that still need evidence or a verified reference.",
+        }[result]
     render_report_result(result, reason)
+    st.caption("Regulations · England")
     _, request = split_report_notes(report_markdown(sections.get(6, "")))
     if request:
         render_report_request(request, index)
     report_id = (st.session_state["session_id"], index)
-    if st.button("View report", icon=":material/description:", key=f"view_report_{index}"):
-        st.session_state["open_report"] = (*report_id, "report")
+    with st.container(horizontal=True, gap="small"):
+        if st.button("View report", icon=":material/description:", key=f"view_report_{index}"):
+            st.session_state["open_report"] = (*report_id, "report")
+        if st.button("Export report", icon=":material/download:", key=f"export_card_{index}"):
+            st.session_state["open_report"] = (*report_id, "export")
 
     active_report = st.session_state.get("open_report")
     if active_report == (*report_id, "report"):
         show_report_dialog(index, report)
     elif active_report == (*report_id, "export"):
-        show_export_dialog(index, content)
+        show_export_dialog(index, "# Regulations — England\n\n" + content)
 
 
 def drawing_report_turn(text, has_attachment, messages):
@@ -833,6 +1010,7 @@ def stream_answer(message, media, status, info, *, drawing_review=False):
     for attempt in range(len(backoff) + 1):
         started = False
         error = None
+        info["reference_pages"] = set()
         try:
             events = agent.run(
                 message, user_id=user_id, session_id=st.session_state["session_id"],
@@ -850,6 +1028,16 @@ def stream_answer(message, media, status, info, *, drawing_review=False):
                         yield event.content
                 elif event.event == RunEvent.tool_call_started:
                     status.caption(TOOL_TEXT.get(event.tool.tool_name, "Working…"))
+                elif drawing_review and event.event == RunEvent.tool_call_completed:
+                    if event.tool and event.tool.tool_name == "search_knowledge_base":
+                        try:
+                            documents = json.loads(event.tool.result or "[]")
+                        except (TypeError, ValueError):
+                            documents = []
+                        for document in documents:
+                            page = (document.get("meta_data") or {}).get("pdf_page")
+                            if page is not None:
+                                info["reference_pages"].add(str(page))
                 elif event.event == getattr(RunEvent, "run_completed", None):
                     metrics = getattr(event, "metrics", None)
                     if metrics is not None:
@@ -1149,6 +1337,7 @@ def handle_question(text, upload, *, retrying=False):
 
         # 4) Theek jawab: save karo, report ko saaf shakal do, download buttons dikhao
         if drawing_review:
+            answer = verify_report_sources(answer, info["reference_pages"], roman_urdu=is_roman_urdu(text))
             answer = guard_report_summary(answer)
         messages.append({"role": "assistant", "content": answer})
         index = len(messages) - 1

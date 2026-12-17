@@ -17,6 +17,7 @@ __pycache__/
 .idea/
 .DS_Store
 data/raw/*.pdf
+data/processed/england_regulations.txt
 .streamlit/secrets.toml
 eval/.rewrite_cache.json
 eval/runs/
